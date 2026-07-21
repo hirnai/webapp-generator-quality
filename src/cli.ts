@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
 import { applyRepo } from "./apply";
+import { applyGitHubPolicy, inspectGitHubPolicy, planGitHubPolicy } from "./github";
 import { inspectRepo, planRepo } from "./plan";
-import type { Profile } from "./types";
+import type { GitHubPolicyReport, Profile } from "./types";
 
 type Command = "inspect" | "plan" | "apply";
+type Namespace = "quality" | "github";
 
 async function main(argv: string[]): Promise<void> {
   const args = parseArgs(argv);
@@ -12,9 +14,28 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
 
-  if (args.namespace !== "quality" || !isCommand(args.command) || !args.repo) {
+  if (!isNamespace(args.namespace) || !isCommand(args.command) || !args.repo) {
     printHelp();
     process.exitCode = 1;
+    return;
+  }
+
+  if (args.namespace === "github") {
+    if ((args.profile ?? "standard") !== "standard") {
+      throw new Error("GitHub policy commands currently support only --profile standard.");
+    }
+    const report =
+      args.command === "inspect"
+        ? await inspectGitHubPolicy(args.repo, { profile: "standard" })
+        : args.command === "plan"
+          ? await planGitHubPolicy(args.repo, { profile: "standard" })
+          : await applyGitHubPolicy(args.repo, {
+              profile: "standard",
+              dryRun: args.dryRun,
+              claudeTokenEnv: args.claudeTokenEnv,
+            });
+
+    process.stdout.write(args.json ? `${JSON.stringify(report, null, 2)}\n` : renderGitHubHuman(report));
     return;
   }
 
@@ -34,6 +55,7 @@ function parseArgs(argv: string[]) {
   let dryRun = false;
   let json = false;
   let help = false;
+  let claudeTokenEnv: string | undefined;
 
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
@@ -48,6 +70,13 @@ function parseArgs(argv: string[]) {
       dryRun = true;
     } else if (arg === "--json") {
       json = true;
+    } else if (arg === "--claude-token-env") {
+      const value = rest[index + 1];
+      if (!value) {
+        throw new Error("--claude-token-env requires an environment variable name.");
+      }
+      claudeTokenEnv = value;
+      index += 1;
     } else if (arg === "--help" || arg === "-h") {
       help = true;
     } else {
@@ -55,15 +84,36 @@ function parseArgs(argv: string[]) {
     }
   }
 
-  return { namespace, command, repo, profile, dryRun, json, help };
+  return { namespace, command, repo, profile, dryRun, json, help, claudeTokenEnv };
 }
 
 function isCommand(value: string | undefined): value is Command {
   return value === "inspect" || value === "plan" || value === "apply";
 }
 
+function isNamespace(value: string | undefined): value is Namespace {
+  return value === "quality" || value === "github";
+}
+
 function isProfile(value: string | undefined): value is Profile {
   return value === "minimal" || value === "standard" || value === "secure";
+}
+
+function renderGitHubHuman(report: GitHubPolicyReport): string {
+  const merge = report.plannedActions?.filter((action) => action.id === "repo_merge_settings" && action.status === "planned").length
+    ? "planned"
+    : report.checks.find((check) => check.id === "repo_merge_settings")?.status ?? "unknown";
+  const branch = report.checks.find((check) => check.id === "branch_protection")?.details ?? "unknown";
+  const secret = report.checks.find((check) => check.id === "claude_secret")?.status ?? "unknown";
+  const dependency = report.checks.find((check) => check.id === "dependency_review")?.details ?? "unknown";
+
+  return `github quality ${report.profile}
+repo: ${report.repo}
+merge settings: ${merge}
+branch protection: ${branch}
+claude secret: ${secret}
+dependency review: ${dependency}
+`;
 }
 
 function printHelp(): void {
@@ -71,6 +121,9 @@ function printHelp(): void {
   bun run src/cli.ts quality inspect <repo> --json
   bun run src/cli.ts quality plan <repo> --profile standard --json
   bun run src/cli.ts quality apply <repo> --profile standard [--dry-run]
+  bun run src/cli.ts github inspect <owner/repo> --profile standard --json
+  bun run src/cli.ts github plan <owner/repo> --profile standard --json
+  bun run src/cli.ts github apply <owner/repo> --profile standard [--dry-run] [--claude-token-env CLAUDE_CODE_OAUTH_TOKEN] --json
 
 Profiles:
   minimal   CI + Dependabot + PR template
