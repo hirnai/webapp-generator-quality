@@ -1,0 +1,41 @@
+import { planRepo } from "./plan";
+import { repoFile, writeText } from "./fs";
+import type { FileChange, Profile, QualityReport } from "./types";
+
+export async function applyRepo(
+  repoPath: string,
+  profile: Profile,
+  dryRun: boolean,
+): Promise<QualityReport> {
+  const report = await planRepo(repoPath, { profile, includeContent: true });
+  const appliedFileChanges: FileChange[] = [];
+
+  for (const change of report.plannedFileChanges) {
+    if (change.action !== "create" || !change.content) {
+      appliedFileChanges.push({ ...change, status: change.status === "skipped" ? "unchanged" : change.status });
+      continue;
+    }
+
+    if (dryRun) {
+      appliedFileChanges.push({
+        ...change,
+        status: "planned",
+        details: "Dry run; file was not written.",
+      });
+      continue;
+    }
+
+    await writeText(repoFile(report.repoPath, change.path), change.content);
+    appliedFileChanges.push({
+      ...change,
+      status: "applied",
+      details: "File created.",
+    });
+  }
+
+  return {
+    ...report,
+    plannedFileChanges: report.plannedFileChanges.map(({ content, ...change }) => change),
+    appliedFileChanges: appliedFileChanges.map(({ content, ...change }) => change),
+  };
+}

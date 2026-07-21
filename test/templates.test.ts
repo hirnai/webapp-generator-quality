@@ -1,0 +1,47 @@
+import { describe, expect, test } from "bun:test";
+import { renderCiWorkflow, renderDependabot } from "../src/templates";
+import type { DetectedStack } from "../src/types";
+
+const baseDetected: DetectedStack = {
+  packageManager: "bun",
+  packageManagerSource: "bun.lock",
+  scripts: ["lint", "typecheck", "test", "build"],
+  hasPackageJson: true,
+  hasDockerfile: true,
+  hasGitHubActionsWorkflows: true,
+  frameworks: ["nuxt"],
+};
+
+describe("templates", () => {
+  test("renders Bun CI with frozen install and only detected scripts", () => {
+    const ci = renderCiWorkflow(baseDetected);
+
+    expect(ci).toContain("uses: oven-sh/setup-bun@v2");
+    expect(ci).toContain("run: bun install --frozen-lockfile");
+    expect(ci).toContain("run: bun run lint");
+    expect(ci).toContain("run: bun run typecheck");
+    expect(ci).toContain("run: bun run test");
+    expect(ci).toContain("run: bun run build");
+    expect(ci).not.toContain("test:e2e");
+  });
+
+  test("renders npm CI commands for npm repos", () => {
+    const ci = renderCiWorkflow({
+      ...baseDetected,
+      packageManager: "npm",
+      packageManagerSource: "package-lock.json",
+      scripts: ["test"],
+    });
+
+    expect(ci).toContain("run: npm ci");
+    expect(ci).toContain("run: npm run test");
+  });
+
+  test("renders dependabot ecosystems for npm, actions, and docker", () => {
+    const dependabot = renderDependabot(baseDetected);
+
+    expect(dependabot).toContain("package-ecosystem: npm");
+    expect(dependabot).toContain("package-ecosystem: github-actions");
+    expect(dependabot).toContain("package-ecosystem: docker");
+  });
+});

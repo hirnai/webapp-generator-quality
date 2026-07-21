@@ -1,0 +1,231 @@
+import type { DetectedStack, PackageManager, ScriptName } from "./types";
+
+export function renderCiWorkflow(detected: DetectedStack): string {
+  const install = installCommand(detected.packageManager);
+  const setup = setupSteps(detected.packageManager);
+  const scriptSteps = detected.scripts.map((script) => renderScriptStep(script, detected.packageManager));
+  const fallback = scriptSteps.length
+    ? ""
+    : `
+      - name: Verify runtime
+        run: ${runtimeVersionCommand(detected.packageManager)}
+`;
+
+  return trimYaml(`name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+${setup}
+      - name: Install dependencies
+        run: ${install}
+${scriptSteps.join("")}${fallback}
+`);
+}
+
+export function renderDependabot(detected: DetectedStack): string {
+  const ecosystems = [
+    dependabotEntry("npm", "/", "weekly"),
+    dependabotEntry("github-actions", "/", "weekly"),
+  ];
+
+  if (detected.hasDockerfile) {
+    ecosystems.push(dependabotEntry("docker", "/", "weekly"));
+  }
+
+  return trimYaml(`version: 2
+updates:
+${ecosystems.join("")}`);
+}
+
+export function renderDependencyReviewWorkflow(): string {
+  return trimYaml(`name: Dependency Review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v4
+`);
+}
+
+export function renderPullRequestTemplate(): string {
+  return `## Summary
+
+- 
+
+## Validation
+
+- [ ] Tests added or updated where needed
+- [ ] Documentation updated where needed
+- [ ] \`bun run check\` passes
+
+## Risk
+
+- [ ] Rollback or mitigation is understood
+`;
+}
+
+export function renderClaudeMd(): string {
+  return `# CLAUDE.md
+
+Guidance for AI coding agents working in this repository.
+
+## Project Rules
+
+- Prefer small, reviewable changes.
+- Preserve existing behavior unless a task explicitly changes it.
+- Run the narrowest relevant checks before handing work back.
+- Do not overwrite user changes or generated secrets.
+
+## Quality Gates
+
+- Use \`bun run check\` as the default full local verification command when available.
+- Keep generated files deterministic and idempotent.
+`;
+}
+
+export function renderReviewMd(): string {
+  return `# Review Guide
+
+Use this checklist for human and AI-assisted reviews.
+
+- Verify the change matches the stated goal.
+- Check tests cover changed behavior and likely regressions.
+- Review security-sensitive inputs, file writes, authentication, and secrets.
+- Confirm generated artifacts are deterministic.
+- Prefer explicit follow-up issues over broad unrelated refactors.
+`;
+}
+
+export function renderSecurityMd(): string {
+  return `# Security Policy
+
+## Reporting a Vulnerability
+
+Please report suspected vulnerabilities privately to the repository maintainers.
+Include the affected component, reproduction steps, impact, and any suggested fix.
+
+## Supported Versions
+
+Security fixes are applied to the default branch unless a release branch is documented.
+`;
+}
+
+export function renderCodeowners(): string {
+  return `# Default ownership for repository changes.
+* @maintainers
+`;
+}
+
+export function renderEditorConfig(): string {
+  return `root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.md]
+trim_trailing_whitespace = false
+`;
+}
+
+function setupSteps(packageManager: PackageManager): string {
+  if (packageManager === "bun" || packageManager === "unknown") {
+    return `      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+`;
+  }
+
+  if (packageManager === "pnpm") {
+    return `      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+`;
+  }
+
+  if (packageManager === "yarn") {
+    return `      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+`;
+  }
+
+  return `      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+`;
+}
+
+function installCommand(packageManager: PackageManager): string {
+  if (packageManager === "bun" || packageManager === "unknown") return "bun install --frozen-lockfile";
+  if (packageManager === "pnpm") return "pnpm install --frozen-lockfile";
+  if (packageManager === "yarn") return "yarn install --immutable";
+  return "npm ci";
+}
+
+function runtimeVersionCommand(packageManager: PackageManager): string {
+  if (packageManager === "bun" || packageManager === "unknown") return "bun --version";
+  if (packageManager === "pnpm") return "pnpm --version";
+  if (packageManager === "yarn") return "yarn --version";
+  return "npm --version";
+}
+
+function renderScriptStep(script: ScriptName, packageManager: PackageManager): string {
+  return `      - name: Run ${script}
+        run: ${scriptCommand(script, packageManager)}
+`;
+}
+
+function scriptCommand(script: ScriptName, packageManager: PackageManager): string {
+  if (packageManager === "bun" || packageManager === "unknown") return `bun run ${script}`;
+  if (packageManager === "yarn") return `yarn ${script}`;
+  return `${packageManager} run ${script}`;
+}
+
+function dependabotEntry(ecosystem: string, directory: string, interval: string): string {
+  return `  - package-ecosystem: ${ecosystem}
+    directory: "${directory}"
+    schedule:
+      interval: ${interval}
+`;
+}
+
+function trimYaml(value: string): string {
+  return `${value.trimEnd()}\n`;
+}

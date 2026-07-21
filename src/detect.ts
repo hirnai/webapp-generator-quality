@@ -1,0 +1,111 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { exists, readText } from "./fs";
+import type { DetectedStack, PackageManager, ScriptName } from "./types";
+
+const SCRIPT_NAMES: ScriptName[] = [
+  "lint",
+  "typecheck",
+  "test",
+  "test:unit",
+  "build",
+  "test:e2e",
+];
+
+export async function detectRepo(repoPath: string): Promise<DetectedStack> {
+  const packageJsonPath = join(repoPath, "package.json");
+  const packageJsonText = await readText(packageJsonPath);
+  const packageJson = parsePackageJson(packageJsonText);
+  const packageManager = await detectPackageManager(repoPath, packageJson);
+  const scripts = detectScripts(packageJson);
+
+  return {
+    packageManager: packageManager.name,
+    packageManagerSource: packageManager.source,
+    scripts,
+    hasPackageJson: packageJson !== null,
+    hasDockerfile: await hasDockerfile(repoPath),
+    hasGitHubActionsWorkflows: await hasGitHubActionsWorkflows(repoPath),
+    frameworks: detectFrameworks(packageJson),
+  };
+}
+
+function parsePackageJson(text: string | null): Record<string, unknown> | null {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+async function detectPackageManager(
+  repoPath: string,
+  packageJson: Record<string, unknown> | null,
+): Promise<{ name: PackageManager; source: string }> {
+  const packageManagerField = packageJson?.packageManager;
+  if (typeof packageManagerField === "string") {
+    const [name = ""] = packageManagerField.split("@");
+    if (isPackageManager(name)) {
+      return { name, source: "package.json#packageManager" };
+    }
+  }
+
+  const lockfiles: Array<[string, PackageManager]> = [
+    ["bun.lock", "bun"],
+    ["bun.lockb", "bun"],
+    ["pnpm-lock.yaml", "pnpm"],
+    ["yarn.lock", "yarn"],
+    ["package-lock.json", "npm"],
+    ["npm-shrinkwrap.json", "npm"],
+  ];
+
+  for (const [lockfile, name] of lockfiles) {
+    if (await exists(join(repoPath, lockfile))) {
+      return { name, source: lockfile };
+    }
+  }
+
+  return { name: packageJson ? "npm" : "unknown", source: packageJson ? "package.json" : "none" };
+}
+
+function isPackageManager(value: string): value is PackageManager {
+  return value === "bun" || value === "npm" || value === "pnpm" || value === "yarn";
+}
+
+function detectScripts(packageJson: Record<string, unknown> | null): ScriptName[] {
+  const scripts = packageJson?.scripts;
+  if (!scripts || typeof scripts !== "object") return [];
+  return SCRIPT_NAMES.filter((name) => typeof (scripts as Record<string, unknown>)[name] === "string");
+}
+
+function detectFrameworks(packageJson: Record<string, unknown> | null): string[] {
+  const dependencies = {
+    ...readObject(packageJson?.dependencies),
+    ...readObject(packageJson?.devDependencies),
+  };
+  const known = ["nuxt", "next", "vite", "react", "vue", "svelte", "astro", "solid-js"];
+  return known.filter((name) => dependencies[name]);
+}
+
+function readObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+async function hasDockerfile(repoPath: string): Promise<boolean> {
+  try {
+    const entries = await readdir(repoPath);
+    return entries.some((entry) => entry === "Dockerfile" || entry.startsWith("Dockerfile."));
+  } catch {
+    return false;
+  }
+}
+
+async function hasGitHubActionsWorkflows(repoPath: string): Promise<boolean> {
+  try {
+    const entries = await readdir(join(repoPath, ".github", "workflows"));
+    return entries.some((entry) => entry.endsWith(".yml") || entry.endsWith(".yaml"));
+  } catch {
+    return false;
+  }
+}
