@@ -148,6 +148,28 @@ describe("github policy", () => {
     expect(dependencyReview?.status).toBe("blocked");
     expect(dependencyReview?.fixAvailable).toBe(false);
   });
+
+  test("apply sets dependency-review variable when private repo supports security analysis", async () => {
+    const { runner, calls } = fakeRunner({
+      repo: {
+        ...baseRepo,
+        private: true,
+        security_and_analysis: {},
+      },
+      variables: [],
+    });
+
+    const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const variable = calls.find((call) => call.args.join(" ") === "variable set ENABLE_DEPENDENCY_REVIEW --repo owner/repo --body true");
+
+    expect(variable).toBeDefined();
+    expect(report.appliedActions).toContainEqual(
+      expect.objectContaining({
+        id: "dependency_review",
+        status: "applied",
+      }),
+    );
+  });
 });
 
 function fakeRunner(options: {

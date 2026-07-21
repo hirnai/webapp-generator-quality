@@ -120,7 +120,7 @@ class GitHubPolicyClient {
       if (action.id === "repo_merge_settings") {
         await this.ghApi(["--method", "PATCH", `repos/${repo}`, ...repoSettingsFields()]);
         appliedActions.push({ ...action, status: "applied", details: "Repository merge settings updated." });
-      } else if (action.id === "dependency_review_variable") {
+      } else if (action.id === "dependency_review") {
         await this.runGh(["variable", "set", DEPENDENCY_REVIEW_VARIABLE, "--repo", repo, "--body", "true"]);
         appliedActions.push({ ...action, status: "applied", details: "Repository variable set to true." });
       } else if (action.id === "claude_secret") {
