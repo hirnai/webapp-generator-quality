@@ -1,6 +1,8 @@
 export type Profile = "minimal" | "standard" | "secure";
 export type CheckStatus = "pass" | "missing" | "warning" | "manual";
 export type ChangeStatus = "planned" | "applied" | "skipped" | "unchanged";
+export type GitHubPolicyStatus = "pass" | "missing" | "partial" | "warning" | "blocked" | "manual";
+export type GitHubPolicySeverity = "info" | "low" | "medium" | "high";
 
 export type PackageManager = "bun" | "npm" | "pnpm" | "yarn" | "unknown";
 
@@ -56,4 +58,36 @@ export interface QualityReport {
 export interface PlanOptions {
   profile: Profile;
   includeContent?: boolean;
+}
+
+export interface GitHubPolicyCheck {
+  id: string;
+  title: string;
+  status: GitHubPolicyStatus;
+  severity: GitHubPolicySeverity;
+  details: string;
+  desired?: unknown;
+  actual?: unknown;
+  fixAvailable: boolean;
+}
+
+export interface GitHubPolicyAction {
+  id: string;
+  action: string;
+  status: "planned" | "skipped" | "blocked" | "applied";
+  details: string;
+}
+
+export interface GitHubPolicyReport {
+  repo: string;
+  profile: string;
+  detected: {
+    private?: boolean;
+    defaultBranch?: string;
+    planSupportsBranchProtection: boolean;
+    securityAndAnalysisAvailable: boolean;
+  };
+  checks: GitHubPolicyCheck[];
+  plannedActions?: GitHubPolicyAction[];
+  appliedActions?: GitHubPolicyAction[];
 }

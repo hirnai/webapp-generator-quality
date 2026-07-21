@@ -1,0 +1,219 @@
+import { describe, expect, test } from "bun:test";
+import {
+  applyGitHubPolicy,
+  inspectGitHubPolicy,
+  isBranchProtectionUnsupported,
+  planGitHubPolicy,
+  type CommandResult,
+} from "../src/github";
+
+type Call = { command: string; args: string[]; stdin?: string };
+
+const baseRepo = {
+  private: false,
+  default_branch: "main",
+  delete_branch_on_merge: false,
+  allow_squash_merge: true,
+  allow_merge_commit: true,
+  allow_rebase_merge: true,
+  allow_auto_merge: true,
+  security_and_analysis: {},
+};
+
+describe("github policy", () => {
+  test("parses repo settings API responses", async () => {
+    const { runner } = fakeRunner();
+
+    const report = await inspectGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const merge = report.checks.find((check) => check.id === "repo_merge_settings");
+
+    expect(report.detected.defaultBranch).toBe("main");
+    expect(report.detected.private).toBe(false);
+    expect(merge?.actual).toEqual({
+      delete_branch_on_merge: false,
+      allow_squash_merge: true,
+      allow_merge_commit: true,
+      allow_rebase_merge: true,
+      allow_auto_merge: true,
+    });
+  });
+
+  test("plans merge setting changes", async () => {
+    const { runner } = fakeRunner();
+
+    const report = await planGitHubPolicy("owner/repo", { profile: "standard", runner });
+
+    expect(report.plannedActions).toContainEqual(
+      expect.objectContaining({
+        id: "repo_merge_settings",
+        status: "planned",
+      }),
+    );
+  });
+
+  test("detects missing Claude secret from gh secret list output", async () => {
+    const { runner } = fakeRunner({ secrets: [{ name: "OTHER_SECRET" }] });
+
+    const report = await inspectGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const secret = report.checks.find((check) => check.id === "claude_secret");
+
+    expect(secret?.status).toBe("manual");
+    expect(secret?.actual).toEqual({ exists: false });
+  });
+
+  test("maps branch protection unsupported 403 to blocked", async () => {
+    const { runner } = fakeRunner({
+      branchProtection: {
+        stdout: "",
+        stderr: "Upgrade to GitHub Pro or make this repository public to enable this feature.",
+        exitCode: 403,
+      },
+    });
+
+    const report = await inspectGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const branch = report.checks.find((check) => check.id === "branch_protection");
+
+    expect(isBranchProtectionUnsupported(branch?.details ?? "")).toBe(false);
+    expect(branch?.status).toBe("blocked");
+    expect(report.detected.planSupportsBranchProtection).toBe(false);
+  });
+
+  test("dry-run does not call mutating commands", async () => {
+    const { runner, calls } = fakeRunner();
+
+    await applyGitHubPolicy("owner/repo", { profile: "standard", dryRun: true, runner });
+
+    expect(calls.some((call) => call.args.includes("PATCH"))).toBe(false);
+    expect(calls.some((call) => call.args[0] === "secret" && call.args[1] === "set")).toBe(false);
+    expect(calls.some((call) => call.args[0] === "variable" && call.args[1] === "set")).toBe(false);
+  });
+
+  test("apply calls expected repo PATCH payload", async () => {
+    const { runner, calls } = fakeRunner();
+
+    await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const patch = calls.find((call) => call.args.slice(0, 4).join(" ") === "api --method PATCH repos/owner/repo");
+
+    expect(patch).toBeDefined();
+    expect(patch?.args).toEqual([
+      "api",
+      "--method",
+      "PATCH",
+      "repos/owner/repo",
+      "--field",
+      "delete_branch_on_merge=true",
+      "--field",
+      "allow_squash_merge=true",
+      "--field",
+      "allow_merge_commit=false",
+      "--field",
+      "allow_rebase_merge=false",
+      "--field",
+      "allow_auto_merge=false",
+    ]);
+  });
+
+  test("token env option does not expose token in JSON", async () => {
+    const { runner } = fakeRunner({ secrets: [] });
+    const token = "ghs_super_secret_token_value";
+
+    const report = await applyGitHubPolicy("owner/repo", {
+      profile: "standard",
+      claudeTokenEnv: "CLAUDE_CODE_OAUTH_TOKEN",
+      runner,
+      env: { CLAUDE_CODE_OAUTH_TOKEN: token },
+    });
+
+    expect(JSON.stringify(report)).not.toContain(token);
+    expect(report.appliedActions).toContainEqual(
+      expect.objectContaining({
+        id: "claude_secret",
+        status: "applied",
+      }),
+    );
+  });
+
+  test("private dependency-review unsupported is not a hard failure", async () => {
+    const { runner } = fakeRunner({
+      repo: {
+        ...baseRepo,
+        private: true,
+        security_and_analysis: undefined,
+      },
+    });
+
+    const report = await inspectGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const dependencyReview = report.checks.find((check) => check.id === "dependency_review");
+
+    expect(dependencyReview?.status).toBe("blocked");
+    expect(dependencyReview?.fixAvailable).toBe(false);
+  });
+
+  test("apply sets dependency-review variable when private repo supports security analysis", async () => {
+    const { runner, calls } = fakeRunner({
+      repo: {
+        ...baseRepo,
+        private: true,
+        security_and_analysis: {},
+      },
+      variables: [],
+    });
+
+    const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const variable = calls.find((call) => call.args.join(" ") === "variable set ENABLE_DEPENDENCY_REVIEW --repo owner/repo --body true");
+
+    expect(variable).toBeDefined();
+    expect(report.appliedActions).toContainEqual(
+      expect.objectContaining({
+        id: "dependency_review",
+        status: "applied",
+      }),
+    );
+  });
+});
+
+function fakeRunner(options: {
+  repo?: Record<string, unknown>;
+  secrets?: Array<{ name: string }>;
+  variables?: Array<{ name: string; value: string }>;
+  branchProtection?: CommandResult;
+} = {}): { runner: (command: string, args: string[], commandOptions?: { stdin?: string }) => Promise<CommandResult>; calls: Call[] } {
+  const calls: Call[] = [];
+  const repo = options.repo ?? baseRepo;
+  const secrets = options.secrets ?? [{ name: "CLAUDE_CODE_OAUTH_TOKEN" }];
+  const variables = options.variables ?? [];
+  const branchProtection =
+    options.branchProtection ??
+    json({
+      required_pull_request_reviews: null,
+      required_status_checks: { contexts: [] },
+      required_conversation_resolution: { enabled: false },
+      allow_force_pushes: { enabled: true },
+      allow_deletions: { enabled: true },
+    });
+
+  return {
+    calls,
+    runner: async (command, args, commandOptions = {}) => {
+      calls.push({ command, args, stdin: commandOptions.stdin });
+
+      if (command !== "gh") return { stdout: "", stderr: "missing", exitCode: 1 };
+      if (args[0] === "--version") return { stdout: "gh version 2.0.0\n", stderr: "", exitCode: 0 };
+      if (args[0] === "auth" && args[1] === "status") return { stdout: "", stderr: "", exitCode: 0 };
+      if (args.join(" ") === "api repos/owner/repo") return json(repo);
+      if (args.join(" ") === "secret list --repo owner/repo --json name") return json(secrets);
+      if (args.join(" ") === "variable list --repo owner/repo --json name,value") return json(variables);
+      if (args.join(" ") === "api repos/owner/repo/branches/main/protection") return branchProtection;
+      if (args.join(" ") === "api --method PATCH repos/owner/repo --field delete_branch_on_merge=true --field allow_squash_merge=true --field allow_merge_commit=false --field allow_rebase_merge=false --field allow_auto_merge=false") return json({});
+      if (args.join(" ") === "api --method PUT repos/owner/repo/branches/main/protection --input -") return json({});
+      if (args.join(" ") === "secret set CLAUDE_CODE_OAUTH_TOKEN --repo owner/repo --body-file -") return json({});
+      if (args.join(" ") === "variable set ENABLE_DEPENDENCY_REVIEW --repo owner/repo --body true") return json({});
+
+      return { stdout: "", stderr: `unexpected command: ${args.join(" ")}`, exitCode: 1 };
+    },
+  };
+}
+
+function json(value: unknown): CommandResult {
+  return { stdout: JSON.stringify(value), stderr: "", exitCode: 0 };
+}
