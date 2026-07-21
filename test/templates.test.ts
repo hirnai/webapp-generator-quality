@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { renderCiWorkflow, renderDependabot, renderDependencyReviewWorkflow } from "../src/templates";
+import { renderCiWorkflow, renderClaudeWorkflow, renderDependabot, renderDependencyReviewWorkflow } from "../src/templates";
 import type { DetectedStack } from "../src/types";
 
 const baseDetected: DetectedStack = {
@@ -53,5 +53,16 @@ describe("templates", () => {
     expect(workflow).toContain("vars.ENABLE_DEPENDENCY_REVIEW == 'true'");
     expect(workflow).toContain("uses: actions/checkout@v7");
     expect(workflow).toContain("uses: actions/dependency-review-action@v5");
+  });
+
+  test("renders Claude review workflow", () => {
+    const workflow = renderClaudeWorkflow();
+
+    expect(workflow).toContain("name: Claude");
+    expect(workflow).toContain("issue_comment:");
+    expect(workflow).toContain("contains(github.event.comment.body, '@claude')");
+    expect(workflow).toContain("uses: actions/checkout@v7");
+    expect(workflow).toContain("uses: anthropics/claude-code-action@v1");
+    expect(workflow).toContain("secrets.CLAUDE_CODE_OAUTH_TOKEN");
   });
 });

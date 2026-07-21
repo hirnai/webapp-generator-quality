@@ -3,6 +3,7 @@ import { detectRepo } from "./detect";
 import { exists, repoFile } from "./fs";
 import {
   renderCiWorkflow,
+  renderClaudeWorkflow,
   renderClaudeMd,
   renderCodeowners,
   renderDependabot,
@@ -57,6 +58,12 @@ const STANDARD_FILES: DesiredFile[] = [
     title: "Dependency review workflow",
     checkId: "dependency_review",
     render: renderDependencyReviewWorkflow,
+  },
+  {
+    path: ".github/workflows/claude.yml",
+    title: "Claude review workflow",
+    checkId: "claude_workflow",
+    render: renderClaudeWorkflow,
   },
   {
     path: "CLAUDE.md",
