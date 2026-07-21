@@ -28,7 +28,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 ${setup}
       - name: Install dependencies
         run: ${install}
@@ -63,12 +63,14 @@ permissions:
 
 jobs:
   dependency-review:
+    name: dependency-review
+    if: \${{ !github.event.repository.private || vars.ENABLE_DEPENDENCY_REVIEW == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Dependency Review
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@v5
 `);
 }
 

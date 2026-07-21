@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { renderCiWorkflow, renderDependabot } from "../src/templates";
+import { renderCiWorkflow, renderDependabot, renderDependencyReviewWorkflow } from "../src/templates";
 import type { DetectedStack } from "../src/types";
 
 const baseDetected: DetectedStack = {
@@ -16,6 +16,7 @@ describe("templates", () => {
   test("renders Bun CI with frozen install and only detected scripts", () => {
     const ci = renderCiWorkflow(baseDetected);
 
+    expect(ci).toContain("uses: actions/checkout@v7");
     expect(ci).toContain("uses: oven-sh/setup-bun@v2");
     expect(ci).toContain("run: bun install --frozen-lockfile");
     expect(ci).toContain("run: bun run lint");
@@ -43,5 +44,14 @@ describe("templates", () => {
     expect(dependabot).toContain("package-ecosystem: npm");
     expect(dependabot).toContain("package-ecosystem: github-actions");
     expect(dependabot).toContain("package-ecosystem: docker");
+  });
+
+  test("renders gated dependency review workflow for private repos", () => {
+    const workflow = renderDependencyReviewWorkflow();
+
+    expect(workflow).toContain("name: dependency-review");
+    expect(workflow).toContain("vars.ENABLE_DEPENDENCY_REVIEW == 'true'");
+    expect(workflow).toContain("uses: actions/checkout@v7");
+    expect(workflow).toContain("uses: actions/dependency-review-action@v5");
   });
 });
