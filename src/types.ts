@@ -34,7 +34,7 @@ export interface QualityCheck {
 
 export interface FileChange {
   path: string;
-  action: "create" | "preserve" | "manual";
+  action: "create" | "update" | "preserve" | "manual";
   status: ChangeStatus;
   details: string;
   content?: string;

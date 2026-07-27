@@ -114,7 +114,7 @@ describe("github policy", () => {
   });
 
   test("token env option does not expose token in JSON", async () => {
-    const { runner } = fakeRunner({ secrets: [] });
+    const { runner, calls } = fakeRunner({ secrets: [] });
     const token = "ghs_super_secret_token_value";
 
     const report = await applyGitHubPolicy("owner/repo", {
@@ -131,6 +131,9 @@ describe("github policy", () => {
         status: "applied",
       }),
     );
+    const secretSet = calls.find((call) => call.args.join(" ") === "secret set CLAUDE_CODE_OAUTH_TOKEN --repo owner/repo");
+    expect(secretSet?.stdin).toBe(token);
+    expect(secretSet?.args).not.toContain(token);
   });
 
   test("private dependency-review unsupported is not a hard failure", async () => {
@@ -206,7 +209,7 @@ function fakeRunner(options: {
       if (args.join(" ") === "api repos/owner/repo/branches/main/protection") return branchProtection;
       if (args.join(" ") === "api --method PATCH repos/owner/repo --field delete_branch_on_merge=true --field allow_squash_merge=true --field allow_merge_commit=false --field allow_rebase_merge=false --field allow_auto_merge=false") return json({});
       if (args.join(" ") === "api --method PUT repos/owner/repo/branches/main/protection --input -") return json({});
-      if (args.join(" ") === "secret set CLAUDE_CODE_OAUTH_TOKEN --repo owner/repo --body-file -") return json({});
+      if (args.join(" ") === "secret set CLAUDE_CODE_OAUTH_TOKEN --repo owner/repo") return json({});
       if (args.join(" ") === "variable set ENABLE_DEPENDENCY_REVIEW --repo owner/repo --body true") return json({});
 
       return { stdout: "", stderr: `unexpected command: ${args.join(" ")}`, exitCode: 1 };

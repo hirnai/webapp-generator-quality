@@ -134,7 +134,7 @@ class GitHubPolicyClient {
           });
           continue;
         }
-        await this.runGh(["secret", "set", SECRET_NAME, "--repo", repo, "--body-file", "-"], { stdin: token });
+        await this.runGh(["secret", "set", SECRET_NAME, "--repo", repo], { stdin: token });
         appliedActions.push({ ...action, status: "applied", details: "Repository secret set from environment variable." });
       } else if (action.id === "branch_protection") {
         const branch = planned.detected.defaultBranch;

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { detectRepo } from "./detect";
-import { exists, repoFile } from "./fs";
+import { readText, repoFile } from "./fs";
 import {
   renderCiWorkflow,
   renderClaudeWorkflow,
@@ -28,6 +28,8 @@ type DesiredFile = {
   title: string;
   checkId: string;
   render: (detected: DetectedStack) => string;
+  drift?: (content: string) => string | null;
+  repair?: (content: string, detected: DetectedStack) => string | null;
 };
 
 const MINIMAL_FILES: DesiredFile[] = [
@@ -64,6 +66,8 @@ const STANDARD_FILES: DesiredFile[] = [
     title: "Code Review workflow",
     checkId: "claude_workflow",
     render: renderClaudeWorkflow,
+    drift: claudeWorkflowDrift,
+    repair: repairClaudeWorkflow,
   },
   {
     path: "CLAUDE.md",
@@ -154,12 +158,17 @@ async function checksForFiles(
   const checks: QualityCheck[] = [];
 
   for (const file of desiredFiles) {
-    const fileExists = await exists(repoFile(repoPath, file.path));
+    const filePath = repoFile(repoPath, file.path);
+    const content = await readText(filePath);
+    const fileExists = content !== null;
+    const drift = fileExists && file.drift ? file.drift(content) : null;
     checks.push({
       id: file.checkId,
       title: file.title,
-      status: fileExists ? "pass" : "missing",
-      details: fileExists
+      status: drift ? "warning" : fileExists ? "pass" : "missing",
+      details: drift
+        ? drift
+        : fileExists
         ? `${file.path} exists and will be preserved.`
         : `${file.path} is missing and can be created safely.`,
     });
@@ -229,8 +238,28 @@ async function planFileChanges(
 
   for (const file of desiredFiles) {
     const filePath = repoFile(repoPath, file.path);
-    const fileExists = await exists(filePath);
+    const existingContent = await readText(filePath);
+    const fileExists = existingContent !== null;
     if (fileExists) {
+      const drift = file.drift ? file.drift(existingContent) : null;
+      if (drift) {
+        const repairedContent = file.repair ? file.repair(existingContent, detected) : file.render(detected);
+        const remainingDrift =
+          repairedContent && file.drift ? file.drift(repairedContent) : null;
+        changes.push({
+          path: file.path,
+          action: repairedContent ? "update" : "manual",
+          status: repairedContent ? "planned" : "skipped",
+          details: repairedContent
+            ? remainingDrift
+              ? `${drift} Some issues still need manual attention: ${remainingDrift}`
+              : drift
+            : `${drift} Add the permission manually because the workflow permissions block could not be patched safely.`,
+          ...(includeContent && repairedContent ? { content: repairedContent } : {}),
+        });
+        continue;
+      }
+
       changes.push({
         path: file.path,
         action: "preserve",
@@ -240,17 +269,95 @@ async function planFileChanges(
       continue;
     }
 
-    const content = file.render(detected);
+    const renderedContent = file.render(detected);
     changes.push({
       path: file.path,
       action: "create",
       status: "planned",
       details: "File is missing and can be created.",
-      ...(includeContent ? { content } : {}),
+      ...(includeContent ? { content: renderedContent } : {}),
     });
   }
 
   return changes;
+}
+
+function claudeWorkflowDrift(content: string): string | null {
+  if (!/uses:\s*anthropics\/claude-code-action@/m.test(content)) return null;
+
+  const managed = isManagedWorkflow(content);
+  const issues: string[] = [];
+  if (!hasTopLevelActionsPermission(content)) issues.push("`permissions.actions: read`");
+  if (managed && /^name:\s*Claude\s*(?:#.*)?$/m.test(content)) issues.push("workflow name `Code Review`");
+  if (managed && /^\s+name:\s*claude\s*(?:#.*)?$/m.test(content)) issues.push("job name `code-review`");
+
+  if (issues.length) {
+    return `.github/workflows/claude.yml is missing ${issues.join(" and ")}.`;
+  }
+
+  return null;
+}
+
+function repairClaudeWorkflow(content: string): string | null {
+  if (!isManagedWorkflow(content)) return null;
+
+  let repaired = content;
+
+  repaired = repaired
+    .replace(/^name:\s*Claude\s*(?:#.*)?$/m, "name: Code Review")
+    .replace(/^(\s+)name:\s*claude\s*(?:#.*)?$/m, "$1name: code-review");
+
+  if (hasTopLevelActionsPermission(repaired)) return repaired;
+
+  const repairedWithPermission = addActionsReadPermission(repaired);
+  if (repairedWithPermission) return repairedWithPermission;
+
+  return repaired === content ? null : repaired;
+}
+
+function addActionsReadPermission(content: string): string | null {
+  if (hasTopLevelActionsPermission(content)) return content;
+
+  const lines = content.split("\n");
+  const permissionsIndex = lines.findIndex((line) => /^permissions:\s*(?:#.*)?$/.test(line));
+  if (permissionsIndex === -1) return null;
+
+  const firstPermission = lines.slice(permissionsIndex + 1).find((line) => /^\s+\S/.test(line));
+  const indent = firstPermission?.match(/^(\s+)/)?.[1] ?? "  ";
+  let insertIndex = permissionsIndex + 1;
+
+  for (let index = permissionsIndex + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line === undefined) break;
+    if (line.trim() === "") continue;
+    if (!/^\s/.test(line)) break;
+    if (/^\s+[A-Za-z0-9_-]+:/.test(line)) {
+      insertIndex = index + 1;
+    }
+  }
+
+  lines.splice(insertIndex, 0, `${indent}actions: read`);
+  return lines.join("\n");
+}
+
+function isManagedWorkflow(content: string): boolean {
+  return content.includes("Managed by webapp-generator quality");
+}
+
+function hasTopLevelActionsPermission(content: string): boolean {
+  const lines = content.split("\n");
+  const permissionsIndex = lines.findIndex((line) => /^permissions:\s*(?:#.*)?$/.test(line));
+  if (permissionsIndex === -1) return false;
+
+  for (let index = permissionsIndex + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line === undefined) break;
+    if (line.trim() === "") continue;
+    if (!/^\s/.test(line)) break;
+    if (/^\s+actions:\s*(read|write)\s*(?:#.*)?$/.test(line)) return true;
+  }
+
+  return false;
 }
 
 function manualActionsForProfile(profile: Profile): ManualAction[] {
