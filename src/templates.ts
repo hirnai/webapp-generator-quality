@@ -76,7 +76,7 @@ jobs:
 
 export function renderClaudeWorkflow(): string {
   return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
-name: Claude
+name: Code Review
 
 on:
   issue_comment:
@@ -94,7 +94,7 @@ permissions:
 
 jobs:
   claude:
-    name: claude
+    name: code-review
     if: contains(github.event.comment.body, '@claude')
     runs-on: ubuntu-latest
     steps:
