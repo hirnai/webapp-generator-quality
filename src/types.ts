@@ -21,6 +21,7 @@ export interface DetectedStack {
   hasPackageJson: boolean;
   hasDockerfile: boolean;
   hasGitHubActionsWorkflows: boolean;
+  deploymentWorkflows: string[];
   frameworks: string[];
 }
 

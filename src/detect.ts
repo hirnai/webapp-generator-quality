@@ -18,6 +18,7 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
   const packageJson = parsePackageJson(packageJsonText);
   const packageManager = await detectPackageManager(repoPath, packageJson);
   const scripts = detectScripts(packageJson);
+  const workflows = await detectGitHubActionsWorkflows(repoPath);
 
   return {
     packageManager: packageManager.name,
@@ -25,7 +26,8 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
     scripts,
     hasPackageJson: packageJson !== null,
     hasDockerfile: await hasDockerfile(repoPath),
-    hasGitHubActionsWorkflows: await hasGitHubActionsWorkflows(repoPath),
+    hasGitHubActionsWorkflows: workflows.length > 0,
+    deploymentWorkflows: workflows.filter(isDeploymentWorkflowName),
     frameworks: detectFrameworks(packageJson),
   };
 }
@@ -101,11 +103,19 @@ async function hasDockerfile(repoPath: string): Promise<boolean> {
   }
 }
 
-async function hasGitHubActionsWorkflows(repoPath: string): Promise<boolean> {
+async function detectGitHubActionsWorkflows(repoPath: string): Promise<string[]> {
   try {
     const entries = await readdir(join(repoPath, ".github", "workflows"));
-    return entries.some((entry) => entry.endsWith(".yml") || entry.endsWith(".yaml"));
+    return entries.filter((entry) => entry.endsWith(".yml") || entry.endsWith(".yaml")).sort();
   } catch {
-    return false;
+    return [];
   }
+}
+
+function isDeploymentWorkflowName(entry: string): boolean {
+  const name = entry.replace(/\.(ya?ml)$/i, "").toLowerCase();
+  const segments = name.split(/[-_.]+/).filter(Boolean);
+  return name.includes("deploy")
+    || segments.includes("cd")
+    || (segments.includes("release") && !segments.some((segment) => segment === "notes" || segment === "drafter"));
 }

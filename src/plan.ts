@@ -184,6 +184,15 @@ async function checksForFiles(
       : "No supported package scripts were detected; generated CI will only verify the runtime.",
   });
 
+  checks.push({
+    id: "deployment_workflow",
+    title: "Deployment workflow",
+    status: detected.deploymentWorkflows.length ? "pass" : "manual",
+    details: detected.deploymentWorkflows.length
+      ? `Detected deployment workflow file(s): ${detected.deploymentWorkflows.join(", ")}. Trigger conditions and required secrets still need provider-specific review.`
+      : "Add a provider-specific GitHub Actions deployment workflow triggered by pushes to the default branch, and configure required repository secrets or environments.",
+  });
+
   if (includeSecureChecks) {
     checks.push(
       {

@@ -36,11 +36,29 @@ describe("detectRepo", () => {
       await writeFile(join(repoPath, "Dockerfile"), "FROM node:22\n", "utf8");
       await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
       await writeFile(join(repoPath, ".github", "workflows", "release.yml"), "name: Release\n", "utf8");
+      await writeFile(join(repoPath, ".github", "workflows", "redeploy.yml"), "name: Redeploy\n", "utf8");
+      await writeFile(join(repoPath, ".github", "workflows", "cd-prod.yml"), "name: CD Prod\n", "utf8");
+      await writeFile(join(repoPath, ".github", "workflows", "staging-release.yml"), "name: Staging Release\n", "utf8");
+      await writeFile(join(repoPath, ".github", "workflows", "release-notes.yml"), "name: Release Notes\n", "utf8");
+      await writeFile(join(repoPath, ".github", "workflows", "release-drafter.yml"), "name: Release Drafter\n", "utf8");
 
       const detected = await detectRepo(repoPath);
 
       expect(detected.hasDockerfile).toBe(true);
       expect(detected.hasGitHubActionsWorkflows).toBe(true);
+      expect(detected.deploymentWorkflows).toEqual(["cd-prod.yml", "redeploy.yml", "release.yml", "staging-release.yml"]);
+    });
+  });
+
+  test("does not treat plain CI workflows as deployment workflows", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "ci.yml"), "name: CI\n", "utf8");
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.hasGitHubActionsWorkflows).toBe(true);
+      expect(detected.deploymentWorkflows).toEqual([]);
     });
   });
 });
