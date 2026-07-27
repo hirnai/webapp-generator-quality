@@ -56,10 +56,11 @@ describe("templates", () => {
     expect(workflow).toContain("uses: actions/dependency-review-action@v5");
   });
 
-  test("renders Claude review workflow", () => {
+  test("renders Code Review workflow", () => {
     const workflow = renderClaudeWorkflow();
 
-    expect(workflow).toContain("name: Claude");
+    expect(workflow).toContain("name: Code Review");
+    expect(workflow).toContain("name: code-review");
     expect(workflow).toContain("issue_comment:");
     expect(workflow).toContain("contains(github.event.comment.body, '@claude')");
     expect(workflow).toContain("uses: actions/checkout@v7");

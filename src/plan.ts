@@ -61,7 +61,7 @@ const STANDARD_FILES: DesiredFile[] = [
   },
   {
     path: ".github/workflows/claude.yml",
-    title: "Claude review workflow",
+    title: "Code Review workflow",
     checkId: "claude_workflow",
     render: renderClaudeWorkflow,
   },
