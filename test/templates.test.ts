@@ -9,6 +9,7 @@ const baseDetected: DetectedStack = {
   hasPackageJson: true,
   hasDockerfile: true,
   hasGitHubActionsWorkflows: true,
+  deploymentWorkflows: ["deploy.yml"],
   frameworks: ["nuxt"],
 };
 

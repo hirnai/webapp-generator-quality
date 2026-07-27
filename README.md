@@ -33,6 +33,8 @@ V1 only creates missing files. Existing files are preserved and reported as skip
 - `.github/CODEOWNERS`
 - `.editorconfig`
 
+The quality report also checks for a deployment-like GitHub Actions workflow such as `cd.yml`, `deploy.yml`, `deployment.yml`, or `release.yml`. The tool reports missing CD as a manual setup item because provider commands and required secrets are repository-specific.
+
 ## Development
 
 ```bash
