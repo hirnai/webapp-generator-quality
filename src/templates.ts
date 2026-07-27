@@ -90,6 +90,7 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  actions: read
   id-token: write
 
 jobs:

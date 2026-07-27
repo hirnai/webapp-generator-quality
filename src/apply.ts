@@ -11,8 +11,11 @@ export async function applyRepo(
   const appliedFileChanges: FileChange[] = [];
 
   for (const change of report.plannedFileChanges) {
-    if (change.action !== "create" || !change.content) {
-      appliedFileChanges.push({ ...change, status: change.status === "skipped" ? "unchanged" : change.status });
+    if ((change.action !== "create" && change.action !== "update") || !change.content) {
+      appliedFileChanges.push({
+        ...change,
+        status: change.action === "manual" ? change.status : change.status === "skipped" ? "unchanged" : change.status,
+      });
       continue;
     }
 
@@ -29,7 +32,7 @@ export async function applyRepo(
     appliedFileChanges.push({
       ...change,
       status: "applied",
-      details: "File created.",
+      details: change.action === "update" ? "File updated." : "File created.",
     });
   }
 
