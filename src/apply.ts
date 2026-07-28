@@ -1,13 +1,14 @@
 import { planRepo } from "./plan";
 import { repoFile, writeText } from "./fs";
-import type { FileChange, Profile, QualityReport } from "./types";
+import type { DeployTarget, FileChange, Profile, QualityReport } from "./types";
 
 export async function applyRepo(
   repoPath: string,
   profile: Profile,
   dryRun: boolean,
+  deployTarget?: DeployTarget,
 ): Promise<QualityReport> {
-  const report = await planRepo(repoPath, { profile, includeContent: true });
+  const report = await planRepo(repoPath, { profile, includeContent: true, deployTarget });
   const appliedFileChanges: FileChange[] = [];
 
   for (const change of report.plannedFileChanges) {

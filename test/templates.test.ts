@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { renderCiWorkflow, renderClaudeWorkflow, renderDependabot, renderDependencyReviewWorkflow } from "../src/templates";
+import { renderCiWorkflow, renderClaudeWorkflow, renderDependabot, renderDependencyReviewWorkflow, renderDokkuDeployWorkflow } from "../src/templates";
 import type { DetectedStack } from "../src/types";
 
 const baseDetected: DetectedStack = {
   packageManager: "bun",
   packageManagerSource: "bun.lock",
+  defaultBranch: "main",
   scripts: ["lint", "typecheck", "test", "build"],
   hasPackageJson: true,
   hasDockerfile: true,
@@ -67,5 +68,20 @@ describe("templates", () => {
     expect(workflow).toContain("uses: anthropics/claude-code-action@v1");
     expect(workflow).toContain("secrets.CLAUDE_CODE_OAUTH_TOKEN");
     expect(workflow).toContain("actions: read");
+  });
+
+  test("renders Dokku CD workflow gated by CI on the default branch", () => {
+    const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: "master" });
+
+    expect(workflow).toContain("name: CD");
+    expect(workflow).toContain("workflow_run:");
+    expect(workflow).toContain("      - CI");
+    expect(workflow).toContain("      - master");
+    expect(workflow).toContain("github.event.workflow_run.conclusion == 'success'");
+    expect(workflow).toContain("DOKKU_HOST: ${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}");
+    expect(workflow).toContain("DOKKU_APP: ${{ vars.DOKKU_APP || secrets.DOKKU_APP }}");
+    expect(workflow).toContain("DOKKU_USER: ${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}");
+    expect(workflow).toContain("secrets.DOKKU_SSH_PRIVATE_KEY");
+    expect(workflow).toContain("git push dokku HEAD:master");
   });
 });

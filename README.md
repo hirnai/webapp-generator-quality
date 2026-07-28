@@ -9,6 +9,7 @@ bun run src/cli.ts quality inspect <repo> --json
 bun run src/cli.ts quality plan <repo> --profile standard --json
 bun run src/cli.ts quality apply <repo> --profile standard
 bun run src/cli.ts quality apply <repo> --profile standard --dry-run
+bun run src/cli.ts quality apply <repo> --profile standard --deploy dokku
 ```
 
 All commands emit structured JSON for future UI consumption.
@@ -21,6 +22,19 @@ All commands emit structured JSON for future UI consumption.
 
 V1 only creates missing files. Existing files are preserved and reported as skipped/unchanged so apply is idempotent.
 
+## Optional CD
+
+Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku after the generated `CI` workflow passes on the repository default branch.
+
+The generated workflow expects repository configuration:
+
+- `DOKKU_HOST`: repository variable or secret
+- `DOKKU_APP`: repository variable or secret
+- `DOKKU_SSH_PRIVATE_KEY`: repository secret
+- `DOKKU_USER`: optional repository variable or secret, defaults to `dokku`
+
+`standard` does not create deployment files unless a deploy target is explicitly requested.
+
 ## Generated Files
 
 - `.github/workflows/ci.yml`
@@ -32,8 +46,9 @@ V1 only creates missing files. Existing files are preserved and reported as skip
 - `SECURITY.md`
 - `.github/CODEOWNERS`
 - `.editorconfig`
+- `.github/workflows/deploy.yml` only when `--deploy dokku` is passed
 
-The quality report also checks for a deployment-like GitHub Actions workflow such as `cd.yml`, `deploy.yml`, `deployment.yml`, or `release.yml`. The tool reports missing CD as a manual setup item because provider commands and required secrets are repository-specific.
+The quality report also checks for a deployment-like GitHub Actions workflow such as `cd.yml`, `deploy.yml`, `deployment.yml`, or `release.yml`. Missing CD is reported as optional unless a deploy target is explicitly requested.
 
 ## Development
 

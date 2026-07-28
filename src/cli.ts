@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 import { applyRepo } from "./apply";
 import { applyGitHubPolicy, inspectGitHubPolicy, planGitHubPolicy } from "./github";
-import { inspectRepo, planRepo } from "./plan";
-import type { GitHubPolicyReport, Profile } from "./types";
+import { inspectRepoWithOptions, planRepo } from "./plan";
+import type { DeployTarget, GitHubPolicyReport, Profile } from "./types";
 
 type Command = "inspect" | "plan" | "apply";
 type Namespace = "quality" | "github";
@@ -41,10 +41,10 @@ async function main(argv: string[]): Promise<void> {
 
   const report =
     args.command === "inspect"
-      ? await inspectRepo(args.repo)
+      ? await inspectRepoWithOptions(args.repo, { deployTarget: args.deployTarget })
       : args.command === "plan"
-        ? await planRepo(args.repo, { profile: args.profile ?? "standard", includeContent: true })
-        : await applyRepo(args.repo, args.profile ?? "standard", args.dryRun);
+        ? await planRepo(args.repo, { profile: args.profile ?? "standard", includeContent: true, deployTarget: args.deployTarget })
+        : await applyRepo(args.repo, args.profile ?? "standard", args.dryRun, args.deployTarget);
 
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }
@@ -56,6 +56,7 @@ function parseArgs(argv: string[]) {
   let json = false;
   let help = false;
   let claudeTokenEnv: string | undefined;
+  let deployTarget: DeployTarget | undefined;
 
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
@@ -77,6 +78,13 @@ function parseArgs(argv: string[]) {
       }
       claudeTokenEnv = value;
       index += 1;
+    } else if (arg === "--deploy") {
+      const value = rest[index + 1];
+      if (!isDeployTarget(value)) {
+        throw new Error(`Invalid --deploy value: ${value ?? ""}`);
+      }
+      deployTarget = value;
+      index += 1;
     } else if (arg === "--help" || arg === "-h") {
       help = true;
     } else {
@@ -84,7 +92,7 @@ function parseArgs(argv: string[]) {
     }
   }
 
-  return { namespace, command, repo, profile, dryRun, json, help, claudeTokenEnv };
+  return { namespace, command, repo, profile, dryRun, json, help, claudeTokenEnv, deployTarget };
 }
 
 function isCommand(value: string | undefined): value is Command {
@@ -97,6 +105,10 @@ function isNamespace(value: string | undefined): value is Namespace {
 
 function isProfile(value: string | undefined): value is Profile {
   return value === "minimal" || value === "standard" || value === "secure";
+}
+
+function isDeployTarget(value: string | undefined): value is DeployTarget {
+  return value === "dokku";
 }
 
 function renderGitHubHuman(report: GitHubPolicyReport): string {
@@ -121,6 +133,7 @@ function printHelp(): void {
   bun run src/cli.ts quality inspect <repo> --json
   bun run src/cli.ts quality plan <repo> --profile standard --json
   bun run src/cli.ts quality apply <repo> --profile standard [--dry-run]
+  bun run src/cli.ts quality apply <repo> --profile standard --deploy dokku [--dry-run]
   bun run src/cli.ts github inspect <owner/repo> --profile standard --json
   bun run src/cli.ts github plan <owner/repo> --profile standard --json
   bun run src/cli.ts github apply <owner/repo> --profile standard [--dry-run] [--claude-token-env CLAUDE_CODE_OAUTH_TOKEN] --json
@@ -129,6 +142,9 @@ Profiles:
   minimal   CI + Dependabot + PR template
   standard  minimal + dependency review + Claude review docs + SECURITY/CODEOWNERS
   secure    standard + manual CodeQL, secret scanning, and ruleset recommendations
+
+Deploy targets:
+  dokku     optional GitHub Actions CD workflow for Dokku deploys after CI passes
 `);
 }
 

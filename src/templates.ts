@@ -74,6 +74,62 @@ jobs:
 `);
 }
 
+export function renderDokkuDeployWorkflow(detected: DetectedStack): string {
+  return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
+name: CD
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+    branches:
+      - ${detected.defaultBranch}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dokku-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy-dokku
+    if: \${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      DOKKU_HOST: \${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}
+      DOKKU_APP: \${{ vars.DOKKU_APP || secrets.DOKKU_APP }}
+      DOKKU_USER: \${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: \${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Validate deploy configuration
+        run: |
+          test -n "$DOKKU_HOST"
+          test -n "$DOKKU_APP"
+          test -n "\${{ secrets.DOKKU_SSH_PRIVATE_KEY }}"
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "\${{ secrets.DOKKU_SSH_PRIVATE_KEY }}" > ~/.ssh/dokku
+          chmod 600 ~/.ssh/dokku
+          ssh-keyscan -H "$DOKKU_HOST" >> ~/.ssh/known_hosts
+
+      - name: Deploy to Dokku
+        run: |
+          git remote add dokku "$DOKKU_USER@$DOKKU_HOST:$DOKKU_APP"
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes" git push dokku HEAD:master
+`);
+}
+
 export function renderClaudeWorkflow(): string {
   return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
 name: Code Review

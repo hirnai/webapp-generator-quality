@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { exists, readText } from "./fs";
 import type { DetectedStack, PackageManager, ScriptName } from "./types";
 
@@ -23,6 +24,7 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
   return {
     packageManager: packageManager.name,
     packageManagerSource: packageManager.source,
+    defaultBranch: detectDefaultBranch(repoPath),
     scripts,
     hasPackageJson: packageJson !== null,
     hasDockerfile: await hasDockerfile(repoPath),
@@ -30,6 +32,21 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
     deploymentWorkflows: workflows.filter(isDeploymentWorkflowName),
     frameworks: detectFrameworks(packageJson),
   };
+}
+
+function detectDefaultBranch(repoPath: string): string {
+  const currentBranch = spawnSync("git", ["branch", "--show-current"], {
+    cwd: repoPath,
+    encoding: "utf8",
+  }).stdout.trim();
+  if (currentBranch) return currentBranch;
+
+  const originHead = spawnSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], {
+    cwd: repoPath,
+    encoding: "utf8",
+  }).stdout.trim();
+  const [, branch] = originHead.match(/^origin\/(.+)$/) ?? [];
+  return branch || "main";
 }
 
 function parsePackageJson(text: string | null): Record<string, unknown> | null {

@@ -1,4 +1,5 @@
 export type Profile = "minimal" | "standard" | "secure";
+export type DeployTarget = "dokku";
 export type CheckStatus = "pass" | "missing" | "warning" | "manual";
 export type ChangeStatus = "planned" | "applied" | "skipped" | "unchanged";
 export type GitHubPolicyStatus = "pass" | "missing" | "partial" | "warning" | "blocked" | "manual";
@@ -17,6 +18,7 @@ export type ScriptName =
 export interface DetectedStack {
   packageManager: PackageManager;
   packageManagerSource: string;
+  defaultBranch: string;
   scripts: ScriptName[];
   hasPackageJson: boolean;
   hasDockerfile: boolean;
@@ -59,6 +61,7 @@ export interface QualityReport {
 export interface PlanOptions {
   profile: Profile;
   includeContent?: boolean;
+  deployTarget?: DeployTarget;
 }
 
 export interface GitHubPolicyCheck {

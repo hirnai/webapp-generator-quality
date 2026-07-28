@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { detectRepo } from "../src/detect";
@@ -25,6 +26,7 @@ describe("detectRepo", () => {
 
       expect(detected.packageManager).toBe("pnpm");
       expect(detected.packageManagerSource).toBe("package.json#packageManager");
+      expect(detected.defaultBranch).toBe("main");
       expect(detected.scripts).toEqual(["lint", "typecheck", "build"]);
       expect(detected.frameworks).toEqual(["nuxt"]);
     });
@@ -59,6 +61,16 @@ describe("detectRepo", () => {
 
       expect(detected.hasGitHubActionsWorkflows).toBe(true);
       expect(detected.deploymentWorkflows).toEqual([]);
+    });
+  });
+
+  test("detects the checked-out git branch as the default branch for workflow generation", async () => {
+    await withTempRepo(async (repoPath) => {
+      spawnSync("git", ["init", "-b", "trunk"], { cwd: repoPath });
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("trunk");
     });
   });
 });

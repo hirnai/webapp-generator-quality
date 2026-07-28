@@ -40,6 +40,47 @@ describe("applyRepo", () => {
       expect(ci).toContain("run: bun run lint");
       expect(ci).toContain("run: bun run build");
       expect(ci).not.toContain("run: bun run test");
+      expect(await exists(join(repoPath, ".github", "workflows", "deploy.yml"))).toBe(false);
+    });
+  });
+
+  test("apply creates opt-in Dokku CD workflow and manual deploy actions", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "npm@11.0.0",
+        scripts: { test: "vitest run" },
+      });
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(join(repoPath, ".github", "workflows", "deploy.yml"), "utf8");
+
+      expect(report.checks).toContainEqual(
+        expect.objectContaining({
+          id: "deploy_workflow_dokku",
+          status: "missing",
+        }),
+      );
+      expect(report.checks).toContainEqual(
+        expect.objectContaining({
+          id: "deploy_config_dokku",
+          status: "manual",
+        }),
+      );
+      expect(report.manualActionsNeeded.map((action) => action.id)).toEqual(
+        expect.arrayContaining(["dokku_host", "dokku_app", "dokku_ssh_private_key", "dokku_user"]),
+      );
+      expect(report.appliedFileChanges).toContainEqual(
+        expect.objectContaining({
+          path: ".github/workflows/deploy.yml",
+          status: "applied",
+        }),
+      );
+      expect(deploy).toContain("name: CD");
+      expect(deploy).toContain("workflow_run:");
+      expect(deploy).toContain("DOKKU_HOST");
+      expect(deploy).toContain("DOKKU_APP");
+      expect(deploy).toContain("DOKKU_SSH_PRIVATE_KEY");
+      expect(deploy).toContain("git push dokku HEAD:master");
     });
   });
 

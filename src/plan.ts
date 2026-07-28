@@ -8,6 +8,7 @@ import {
   renderCodeowners,
   renderDependabot,
   renderDependencyReviewWorkflow,
+  renderDokkuDeployWorkflow,
   renderEditorConfig,
   renderPullRequestTemplate,
   renderReviewMd,
@@ -15,6 +16,7 @@ import {
 } from "./templates";
 import type {
   DetectedStack,
+  DeployTarget,
   FileChange,
   ManualAction,
   PlanOptions,
@@ -102,10 +104,34 @@ const EDITORCONFIG_FILE: DesiredFile = {
   render: renderEditorConfig,
 };
 
+function deployFileForTarget(target: DeployTarget): DesiredFile {
+  if (target === "dokku") {
+    return {
+      path: ".github/workflows/deploy.yml",
+      title: "Dokku deployment workflow",
+      checkId: "deploy_workflow_dokku",
+      render: renderDokkuDeployWorkflow,
+      drift: dokkuDeployWorkflowDrift,
+    };
+  }
+
+  throw new Error(`Unsupported deploy target: ${target}`);
+}
+
 export async function inspectRepo(repoPath: string): Promise<QualityReport> {
+  return inspectRepoWithOptions(repoPath, {});
+}
+
+export async function inspectRepoWithOptions(
+  repoPath: string,
+  options: { deployTarget?: DeployTarget },
+): Promise<QualityReport> {
   const resolvedRepo = resolve(repoPath);
   const detected = await detectRepo(resolvedRepo);
-  const checks = await checksForFiles(resolvedRepo, detected, STANDARD_FILES, false);
+  const desiredFiles = options.deployTarget
+    ? [...STANDARD_FILES, deployFileForTarget(options.deployTarget)]
+    : STANDARD_FILES;
+  const checks = await checksForFiles(resolvedRepo, detected, desiredFiles, false, options.deployTarget);
 
   checks.push({
     id: "secure_recommendations",
@@ -129,9 +155,14 @@ export async function planRepo(repoPath: string, options: PlanOptions): Promise<
   const resolvedRepo = resolve(repoPath);
   const detected = await detectRepo(resolvedRepo);
   const desiredFiles = filesForProfile(options.profile);
-  const plannedFileChanges = await planFileChanges(resolvedRepo, detected, desiredFiles, options.includeContent ?? true);
-  const checks = await checksForFiles(resolvedRepo, detected, desiredFiles, options.profile === "secure");
-  const manualActionsNeeded = manualActionsForProfile(options.profile);
+  const deployFiles = options.deployTarget ? [deployFileForTarget(options.deployTarget)] : [];
+  const allDesiredFiles = [...desiredFiles, ...deployFiles];
+  const plannedFileChanges = await planFileChanges(resolvedRepo, detected, allDesiredFiles, options.includeContent ?? true);
+  const checks = await checksForFiles(resolvedRepo, detected, allDesiredFiles, options.profile === "secure", options.deployTarget);
+  const manualActionsNeeded = [
+    ...manualActionsForProfile(options.profile),
+    ...manualActionsForDeployTarget(options.deployTarget),
+  ];
 
   return {
     repoPath: resolvedRepo,
@@ -154,6 +185,7 @@ async function checksForFiles(
   detected: DetectedStack,
   desiredFiles: DesiredFile[],
   includeSecureChecks: boolean,
+  deployTarget?: DeployTarget,
 ): Promise<QualityCheck[]> {
   const checks: QualityCheck[] = [];
 
@@ -193,14 +225,23 @@ async function checksForFiles(
       : "No supported package scripts were detected; generated CI will only verify the runtime.",
   });
 
-  checks.push({
-    id: "deployment_workflow",
-    title: "Deployment workflow",
-    status: detected.deploymentWorkflows.length ? "pass" : "manual",
-    details: detected.deploymentWorkflows.length
-      ? `Detected deployment workflow file(s): ${detected.deploymentWorkflows.join(", ")}. Trigger conditions and required secrets still need provider-specific review.`
-      : "Add a provider-specific GitHub Actions deployment workflow triggered by pushes to the default branch, and configure required repository secrets or environments.",
-  });
+  if (deployTarget) {
+    checks.push({
+      id: "deploy_config_dokku",
+      title: "Dokku deployment configuration",
+      status: "manual",
+      details: "Configure DOKKU_HOST and DOKKU_APP as repository variables or secrets, DOKKU_SSH_PRIVATE_KEY as a repository secret, and optionally DOKKU_USER.",
+    });
+  } else {
+    checks.push({
+      id: "deployment_workflow",
+      title: "Deployment workflow",
+      status: detected.deploymentWorkflows.length ? "pass" : "manual",
+      details: detected.deploymentWorkflows.length
+        ? `Detected deployment workflow file(s): ${detected.deploymentWorkflows.join(", ")}. Run with \`--deploy dokku\` to validate the managed Dokku workflow shape.`
+        : "Deployment setup is optional. Run with `--deploy dokku` to plan a managed GitHub Actions deployment workflow.",
+    });
+  }
 
   if (includeSecureChecks) {
     checks.push(
@@ -298,6 +339,22 @@ function claudeWorkflowDrift(content: string): string | null {
   return null;
 }
 
+function dokkuDeployWorkflowDrift(content: string): string | null {
+  if (!isManagedWorkflow(content)) return null;
+
+  const issues: string[] = [];
+  if (!/workflow_run:/m.test(content)) issues.push("CI-gated `workflow_run` trigger");
+  if (!/DOKKU_HOST:/m.test(content)) issues.push("`DOKKU_HOST` configuration");
+  if (!/DOKKU_APP:/m.test(content)) issues.push("`DOKKU_APP` configuration");
+  if (!/DOKKU_USER:/m.test(content)) issues.push("optional `DOKKU_USER` default");
+  if (!/secrets\.DOKKU_SSH_PRIVATE_KEY/m.test(content)) issues.push("`DOKKU_SSH_PRIVATE_KEY` secret usage");
+  if (!/git push dokku HEAD:master/m.test(content)) issues.push("Dokku deploy push");
+
+  return issues.length
+    ? `.github/workflows/deploy.yml is missing ${issues.join(", ")}.`
+    : null;
+}
+
 function repairClaudeWorkflow(content: string): string | null {
   if (!isManagedWorkflow(content)) return null;
 
@@ -378,6 +435,33 @@ function manualActionsForProfile(profile: Profile): ManualAction[] {
       id: "rulesets",
       title: "Configure branch protection or repository rulesets",
       details: "Require pull requests, required CI checks, and signed or linear history according to team policy.",
+    },
+  ];
+}
+
+function manualActionsForDeployTarget(deployTarget: DeployTarget | undefined): ManualAction[] {
+  if (deployTarget !== "dokku") return [];
+
+  return [
+    {
+      id: "dokku_host",
+      title: "Configure DOKKU_HOST",
+      details: "Set repository variable or secret DOKKU_HOST to the Dokku SSH host, for example dokku.example.com.",
+    },
+    {
+      id: "dokku_app",
+      title: "Configure DOKKU_APP",
+      details: "Set repository variable or secret DOKKU_APP to the Dokku app name.",
+    },
+    {
+      id: "dokku_ssh_private_key",
+      title: "Configure DOKKU_SSH_PRIVATE_KEY",
+      details: "Set repository secret DOKKU_SSH_PRIVATE_KEY to a private key authorized for Dokku git deploys.",
+    },
+    {
+      id: "dokku_user",
+      title: "Configure DOKKU_USER if needed",
+      details: "Optional. The workflow defaults to dokku when DOKKU_USER is not set.",
     },
   ];
 }
