@@ -75,7 +75,8 @@ describe("applyRepo", () => {
           status: "applied",
         }),
       );
-      expect(deploy).toContain("name: CD");
+      expect(deploy).toContain("name: Deploy");
+      expect(deploy).toContain("name: Deploy to Dokku");
       expect(deploy).toContain("workflow_run:");
       expect(deploy).toContain("DOKKU_HOST");
       expect(deploy).toContain("DOKKU_APP");

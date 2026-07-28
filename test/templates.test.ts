@@ -73,7 +73,8 @@ describe("templates", () => {
   test("renders Dokku CD workflow gated by CI on the default branch", () => {
     const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: "master" });
 
-    expect(workflow).toContain("name: CD");
+    expect(workflow).toContain("name: Deploy");
+    expect(workflow).toContain("name: Deploy to Dokku");
     expect(workflow).toContain("workflow_run:");
     expect(workflow).toContain("      - CI");
     expect(workflow).toContain("      - master");
