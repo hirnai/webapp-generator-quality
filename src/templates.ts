@@ -76,7 +76,7 @@ jobs:
 
 export function renderDokkuDeployWorkflow(detected: DetectedStack): string {
   return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
-name: CD
+name: Deploy
 
 on:
   workflow_run:
@@ -97,7 +97,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: deploy-dokku
+    name: Deploy to Dokku
     if: \${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     env:
