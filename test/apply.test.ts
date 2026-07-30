@@ -81,7 +81,7 @@ describe("applyRepo", () => {
       expect(deploy).toContain("DOKKU_HOST");
       expect(deploy).toContain("DOKKU_APP");
       expect(deploy).toContain("DOKKU_SSH_PRIVATE_KEY");
-      expect(deploy).toContain("git push dokku HEAD:master");
+      expect(deploy).toContain("git push --force dokku HEAD:master");
     });
   });
 

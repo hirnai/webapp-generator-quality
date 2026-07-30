@@ -25,6 +25,7 @@ V1 only creates missing files. Existing files are preserved and reported as skip
 ## Optional CD
 
 Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku after the generated `CI` workflow passes on the repository default branch.
+The workflow force-updates the Dokku app ref, treating GitHub as the source of truth and Dokku git history as deployment state.
 
 The generated workflow expects repository configuration:
 

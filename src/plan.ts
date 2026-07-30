@@ -348,7 +348,7 @@ function dokkuDeployWorkflowDrift(content: string): string | null {
   if (!/DOKKU_APP:/m.test(content)) issues.push("`DOKKU_APP` configuration");
   if (!/DOKKU_USER:/m.test(content)) issues.push("optional `DOKKU_USER` default");
   if (!/secrets\.DOKKU_SSH_PRIVATE_KEY/m.test(content)) issues.push("`DOKKU_SSH_PRIVATE_KEY` secret usage");
-  if (!/git push dokku HEAD:master/m.test(content)) issues.push("Dokku deploy push");
+  if (!/git push --force dokku HEAD:master/m.test(content)) issues.push("Dokku deploy push");
 
   return issues.length
     ? `.github/workflows/deploy.yml is missing ${issues.join(", ")}.`
