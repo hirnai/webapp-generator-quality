@@ -119,7 +119,7 @@ jobs:
       - name: Configure SSH
         run: |
           mkdir -p ~/.ssh
-          printf '%s\n' "\${{ secrets.DOKKU_SSH_PRIVATE_KEY }}" > ~/.ssh/dokku
+          printf '%s\\n' "\${{ secrets.DOKKU_SSH_PRIVATE_KEY }}" > ~/.ssh/dokku
           chmod 600 ~/.ssh/dokku
           ssh-keyscan -H "$DOKKU_HOST" >> ~/.ssh/known_hosts
 
