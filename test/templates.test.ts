@@ -84,6 +84,6 @@ describe("templates", () => {
     expect(workflow).toContain("DOKKU_USER: ${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}");
     expect(workflow).toContain("secrets.DOKKU_SSH_PRIVATE_KEY");
     expect(workflow).toContain("printf '%s\\n' \"${{ secrets.DOKKU_SSH_PRIVATE_KEY }}\" > ~/.ssh/dokku");
-    expect(workflow).toContain("git push dokku HEAD:master");
+    expect(workflow).toContain("git push --force dokku HEAD:master");
   });
 });

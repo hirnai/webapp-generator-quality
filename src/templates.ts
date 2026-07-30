@@ -126,7 +126,8 @@ jobs:
       - name: Deploy to Dokku
         run: |
           git remote add dokku "$DOKKU_USER@$DOKKU_HOST:$DOKKU_APP"
-          GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes" git push dokku HEAD:master
+          # GitHub main is the source of truth; Dokku app git history is deployment state.
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes" git push --force dokku HEAD:master
 `);
 }
 
