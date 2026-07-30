@@ -78,10 +78,72 @@ describe("applyRepo", () => {
       expect(deploy).toContain("name: Deploy");
       expect(deploy).toContain("name: Deploy to Dokku");
       expect(deploy).toContain("workflow_run:");
+      expect(deploy).toContain("fetch-depth: 0");
       expect(deploy).toContain("DOKKU_HOST");
       expect(deploy).toContain("DOKKU_APP");
       expect(deploy).toContain("DOKKU_SSH_PRIVATE_KEY");
       expect(deploy).toContain("git push --force dokku HEAD:master");
+    });
+  });
+
+  test("updates managed Dokku CD workflow when full history checkout drifts", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "deploy.yml"), [
+        "# Managed by webapp-generator quality. Safe to regenerate.",
+        "name: Deploy",
+        "on:",
+        "  workflow_run:",
+        "    workflows:",
+        "      - CI",
+        "    types:",
+        "      - completed",
+        "    branches:",
+        "      - main",
+        "permissions:",
+        "  contents: read",
+        "jobs:",
+        "  deploy:",
+        "    name: Deploy to Dokku",
+        "    runs-on: ubuntu-latest",
+        "    env:",
+        "      DOKKU_HOST: ${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}",
+        "      DOKKU_APP: ${{ vars.DOKKU_APP || secrets.DOKKU_APP }}",
+        "      DOKKU_USER: ${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}",
+        "    steps:",
+        "      - name: Checkout",
+        "        uses: actions/checkout@v7",
+        "        with:",
+        "          ref: ${{ github.event.workflow_run.head_sha || github.sha }}",
+        "      - name: Configure SSH",
+        "        run: printf '%s\\n' \"${{ secrets.DOKKU_SSH_PRIVATE_KEY }}\"",
+        "      - name: Deploy to Dokku",
+        "        run: git push --force dokku HEAD:master",
+        "",
+      ].join("\n"), "utf8");
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(join(repoPath, ".github", "workflows", "deploy.yml"), "utf8");
+
+      expect(report.checks).toContainEqual(
+        expect.objectContaining({
+          id: "deploy_workflow_dokku",
+          status: "warning",
+        }),
+      );
+      expect(report.appliedFileChanges).toContainEqual(
+        expect.objectContaining({
+          path: ".github/workflows/deploy.yml",
+          action: "update",
+          status: "applied",
+        }),
+      );
+      expect(deploy).toContain("fetch-depth: 0");
     });
   });
 

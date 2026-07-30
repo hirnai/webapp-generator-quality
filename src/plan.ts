@@ -344,6 +344,7 @@ function dokkuDeployWorkflowDrift(content: string): string | null {
 
   const issues: string[] = [];
   if (!/workflow_run:/m.test(content)) issues.push("CI-gated `workflow_run` trigger");
+  if (!/fetch-depth:\s*0/m.test(content)) issues.push("full git history checkout");
   if (!/DOKKU_HOST:/m.test(content)) issues.push("`DOKKU_HOST` configuration");
   if (!/DOKKU_APP:/m.test(content)) issues.push("`DOKKU_APP` configuration");
   if (!/DOKKU_USER:/m.test(content)) issues.push("optional `DOKKU_USER` default");
