@@ -78,6 +78,7 @@ describe("applyRepo", () => {
       expect(deploy).toContain("name: Deploy");
       expect(deploy).toContain("name: Deploy to Dokku");
       expect(deploy).toContain("workflow_run:");
+      expect(deploy).toContain("fetch-depth: 0");
       expect(deploy).toContain("DOKKU_HOST");
       expect(deploy).toContain("DOKKU_APP");
       expect(deploy).toContain("DOKKU_SSH_PRIVATE_KEY");

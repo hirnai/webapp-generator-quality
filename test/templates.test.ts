@@ -79,6 +79,7 @@ describe("templates", () => {
     expect(workflow).toContain("      - CI");
     expect(workflow).toContain("      - master");
     expect(workflow).toContain("github.event.workflow_run.conclusion == 'success'");
+    expect(workflow).toContain("fetch-depth: 0");
     expect(workflow).toContain("DOKKU_HOST: ${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}");
     expect(workflow).toContain("DOKKU_APP: ${{ vars.DOKKU_APP || secrets.DOKKU_APP }}");
     expect(workflow).toContain("DOKKU_USER: ${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}");

@@ -109,6 +109,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: \${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
 
       - name: Validate deploy configuration
         run: |
