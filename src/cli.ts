@@ -26,11 +26,12 @@ async function main(argv: string[]): Promise<void> {
     }
     const report =
       args.command === "inspect"
-        ? await inspectGitHubPolicy(args.repo, { profile: "standard" })
+        ? await inspectGitHubPolicy(args.repo, { profile: "standard", deployTarget: args.deployTarget })
         : args.command === "plan"
-          ? await planGitHubPolicy(args.repo, { profile: "standard" })
+          ? await planGitHubPolicy(args.repo, { profile: "standard", deployTarget: args.deployTarget })
           : await applyGitHubPolicy(args.repo, {
               profile: "standard",
+              deployTarget: args.deployTarget,
               dryRun: args.dryRun,
               claudeTokenEnv: args.claudeTokenEnv,
             });
@@ -137,6 +138,7 @@ function printHelp(): void {
   bun run src/cli.ts github inspect <owner/repo> --profile standard --json
   bun run src/cli.ts github plan <owner/repo> --profile standard --json
   bun run src/cli.ts github apply <owner/repo> --profile standard [--dry-run] [--claude-token-env CLAUDE_CODE_OAUTH_TOKEN] --json
+  bun run src/cli.ts github apply <owner/repo> --profile standard --deploy dokku --json
 
 Profiles:
   minimal   CI + Dependabot + PR template
@@ -145,6 +147,8 @@ Profiles:
 
 Deploy targets:
   dokku     optional GitHub Actions CD workflow for Dokku deploys after CI passes
+            GitHub apply reads DOKKU_HOST, DOKKU_APP, optional DOKKU_USER, and
+            DOKKU_SSH_PRIVATE_KEY from the environment when settings are missing
 `);
 }
 

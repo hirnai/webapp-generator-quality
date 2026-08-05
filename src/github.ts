@@ -19,8 +19,16 @@ export type CommandRunner = (
 
 export type GitHubApplyOptions = {
   profile: Profile;
+  deployTarget?: "dokku";
   dryRun?: boolean;
   claudeTokenEnv?: string;
+  runner?: CommandRunner;
+  env?: NodeJS.ProcessEnv;
+};
+
+export type GitHubPolicyOptions = {
+  profile: Profile;
+  deployTarget?: "dokku";
   runner?: CommandRunner;
   env?: NodeJS.ProcessEnv;
 };
@@ -54,23 +62,24 @@ const STANDARD_REPO_SETTINGS = {
 
 const SECRET_NAME = "CLAUDE_CODE_OAUTH_TOKEN";
 const DEPENDENCY_REVIEW_VARIABLE = "ENABLE_DEPENDENCY_REVIEW";
+const DOKKU_SECRET = "DOKKU_SSH_PRIVATE_KEY";
 const BRANCH_PROTECTION_UNSUPPORTED =
   "Upgrade to GitHub Pro or make this repository public to enable this feature.";
 
 export async function inspectGitHubPolicy(
   repo: string,
-  options: { profile: Profile; runner?: CommandRunner } = { profile: "standard" },
+  options: GitHubPolicyOptions = { profile: "standard" },
 ): Promise<GitHubPolicyReport> {
   const client = new GitHubPolicyClient(options.runner ?? runCommand);
-  return client.inspect(repo, options.profile);
+  return client.inspect(repo, options.profile, options.deployTarget);
 }
 
 export async function planGitHubPolicy(
   repo: string,
-  options: { profile: Profile; runner?: CommandRunner } = { profile: "standard" },
+  options: GitHubPolicyOptions = { profile: "standard" },
 ): Promise<GitHubPolicyReport> {
-  const client = new GitHubPolicyClient(options.runner ?? runCommand);
-  return client.plan(repo, options.profile);
+  const client = new GitHubPolicyClient(options.runner ?? runCommand, options.env ?? process.env);
+  return client.plan(repo, options.profile, options.deployTarget);
 }
 
 export async function applyGitHubPolicy(repo: string, options: GitHubApplyOptions): Promise<GitHubPolicyReport> {
@@ -88,19 +97,19 @@ class GitHubPolicyClient {
     private readonly env: NodeJS.ProcessEnv = process.env,
   ) {}
 
-  async inspect(repo: string, profile: Profile): Promise<GitHubPolicyReport> {
+  async inspect(repo: string, profile: Profile, deployTarget?: "dokku"): Promise<GitHubPolicyReport> {
     await this.preflight();
     const state = await this.readState(repo);
-    return buildReport(repo, profile, state);
+    return buildReport(repo, profile, state, deployTarget);
   }
 
-  async plan(repo: string, profile: Profile): Promise<GitHubPolicyReport> {
-    const report = await this.inspect(repo, profile);
-    return { ...report, plannedActions: planActions(report) };
+  async plan(repo: string, profile: Profile, deployTarget?: "dokku"): Promise<GitHubPolicyReport> {
+    const report = await this.inspect(repo, profile, deployTarget);
+    return { ...report, plannedActions: planActions(report, this.env) };
   }
 
   async apply(repo: string, options: GitHubApplyOptions): Promise<GitHubPolicyReport> {
-    const planned = await this.plan(repo, options.profile);
+    const planned = await this.plan(repo, options.profile, options.deployTarget);
     const actions = planned.plannedActions ?? [];
 
     if (options.dryRun) {
@@ -136,6 +145,20 @@ class GitHubPolicyClient {
         }
         await this.runGh(["secret", "set", SECRET_NAME, "--repo", repo], { stdin: token });
         appliedActions.push({ ...action, status: "applied", details: "Repository secret set from environment variable." });
+      } else if (action.id.startsWith("dokku_")) {
+        const name = action.id === "dokku_ssh_private_key" ? DOKKU_SECRET : action.id.toUpperCase();
+        const value = this.env[name];
+        if (!value) {
+          appliedActions.push({ ...action, status: "skipped", details: `${name} was not provided in the environment; configure it manually.` });
+          continue;
+        }
+        if (name === DOKKU_SECRET) {
+          await this.runGh(["secret", "set", name, "--repo", repo], { stdin: value });
+          appliedActions.push({ ...action, status: "applied", details: "Repository secret set from environment variable." });
+        } else {
+          await this.runGh(["variable", "set", name, "--repo", repo, "--body", value]);
+          appliedActions.push({ ...action, status: "applied", details: "Repository variable set from environment variable." });
+        }
       } else if (action.id === "branch_protection") {
         const branch = planned.detected.defaultBranch;
         if (!branch || !planned.detected.planSupportsBranchProtection) {
@@ -167,11 +190,15 @@ class GitHubPolicyClient {
     branchProtectionBlocked: boolean;
     branchProtectionError?: string;
     dependencyReviewVariable: boolean;
+    secretNames: Set<string>;
+    variableNames: Set<string>;
   }> {
     const repoSettings = parseJson<RepoSettings>((await this.ghApi([`repos/${repo}`])).stdout, "repository settings");
-    const secretExists = await this.secretExists(repo);
+    const secretNames = await this.secretNames(repo);
+    const secretExists = secretNames.has(SECRET_NAME);
     const branchProtection = await this.branchProtection(repo, repoSettings.default_branch);
-    const dependencyReviewVariable = await this.dependencyReviewVariable(repo);
+    const variableNames = await this.variableNames(repo);
+    const dependencyReviewVariable = variableNames.has(DEPENDENCY_REVIEW_VARIABLE);
 
     return {
       repoSettings,
@@ -180,20 +207,24 @@ class GitHubPolicyClient {
       branchProtectionBlocked: branchProtection.blocked,
       branchProtectionError: branchProtection.error,
       dependencyReviewVariable,
+      secretNames,
+      variableNames,
     };
   }
 
-  private async secretExists(repo: string): Promise<boolean> {
+  private async secretNames(repo: string): Promise<Set<string>> {
     const result = await this.runGh(["secret", "list", "--repo", repo, "--json", "name"]);
     const secrets = parseJson<Array<{ name?: string }>>(result.stdout, "repository secrets");
-    return secrets.some((secret) => secret.name === SECRET_NAME);
+    return new Set(secrets.flatMap((secret) => secret.name ? [secret.name] : []));
   }
 
-  private async dependencyReviewVariable(repo: string): Promise<boolean> {
+  private async variableNames(repo: string): Promise<Set<string>> {
     const result = await this.runGh(["variable", "list", "--repo", repo, "--json", "name,value"], {}, false);
-    if (result.exitCode !== 0) return false;
+    if (result.exitCode !== 0) return new Set();
     const variables = parseJson<Array<{ name?: string; value?: string }>>(result.stdout, "repository variables");
-    return variables.some((variable) => variable.name === DEPENDENCY_REVIEW_VARIABLE && variable.value === "true");
+    return new Set(variables.flatMap((variable) =>
+      variable.name && (variable.name !== DEPENDENCY_REVIEW_VARIABLE || variable.value === "true") ? [variable.name] : [],
+    ));
   }
 
   private async branchProtection(
@@ -248,7 +279,10 @@ function buildReport(
     branchProtectionBlocked: boolean;
     branchProtectionError?: string;
     dependencyReviewVariable: boolean;
+    secretNames: Set<string>;
+    variableNames: Set<string>;
   },
+  deployTarget?: "dokku",
 ): GitHubPolicyReport {
   const securityAndAnalysisAvailable = state.repoSettings.private
     ? state.repoSettings.security_and_analysis !== undefined && state.repoSettings.security_and_analysis !== null
@@ -268,8 +302,54 @@ function buildReport(
       claudeSecretCheck(state.secretExists),
       dependencyReviewCheck(Boolean(state.repoSettings.private), securityAndAnalysisAvailable, state.dependencyReviewVariable),
       branchProtectionCheck(state.branchProtection, state.branchProtectionBlocked, state.branchProtectionError),
+      ...(deployTarget === "dokku" ? dokkuChecks(state.variableNames, state.secretNames) : []),
     ],
   };
+}
+
+function dokkuChecks(variableNames: Set<string>, secretNames: Set<string>): GitHubPolicyCheck[] {
+  const available = (name: string) => variableNames.has(name) || secretNames.has(name);
+  const required = (name: "DOKKU_HOST" | "DOKKU_APP"): GitHubPolicyCheck => ({
+    id: name.toLowerCase(),
+    title: `${name} deployment setting`,
+    status: available(name) ? "pass" : "missing",
+    severity: "high",
+    details: available(name)
+      ? `${name} exists as a repository variable or secret.`
+      : `${name} is missing; add it as a repository variable or secret.`,
+    desired: { variableOrSecretExists: true },
+    actual: { exists: available(name) },
+    fixAvailable: !available(name),
+  });
+
+  return [
+    required("DOKKU_HOST"),
+    required("DOKKU_APP"),
+    {
+      id: "dokku_ssh_private_key",
+      title: "DOKKU_SSH_PRIVATE_KEY deployment secret",
+      status: secretNames.has(DOKKU_SECRET) ? "pass" : "missing",
+      severity: "high",
+      details: secretNames.has(DOKKU_SECRET)
+        ? `${DOKKU_SECRET} repository secret exists.`
+        : `${DOKKU_SECRET} repository secret is missing.`,
+      desired: { secretExists: true },
+      actual: { exists: secretNames.has(DOKKU_SECRET) },
+      fixAvailable: !secretNames.has(DOKKU_SECRET),
+    },
+    {
+      id: "dokku_user",
+      title: "DOKKU_USER deployment setting",
+      status: "pass",
+      severity: "info",
+      details: available("DOKKU_USER")
+        ? "DOKKU_USER exists as a repository variable or secret."
+        : "DOKKU_USER is optional and defaults to dokku.",
+      desired: { optional: true },
+      actual: { exists: available("DOKKU_USER") },
+      fixAvailable: false,
+    },
+  ];
 }
 
 function mergeSettingsCheck(repoSettings: RepoSettings): GitHubPolicyCheck {
@@ -417,11 +497,24 @@ function repoSettingsFields(): string[] {
   return Object.entries(STANDARD_REPO_SETTINGS).flatMap(([key, value]) => ["--field", `${key}=${value}`]);
 }
 
-function planActions(report: GitHubPolicyReport): GitHubPolicyAction[] {
+function planActions(report: GitHubPolicyReport, env: NodeJS.ProcessEnv = process.env): GitHubPolicyAction[] {
   return report.checks.map((check) => {
     const action = actionLabel(check.id);
     if (check.status === "blocked") {
       return { id: check.id, action, status: "blocked", details: check.details };
+    }
+    if (check.id.startsWith("dokku_")) {
+      const name = check.id === "dokku_ssh_private_key" ? DOKKU_SECRET : check.id.toUpperCase();
+      const optionalValueProvided = check.id === "dokku_user" && check.actual
+        && (check.actual as { exists?: boolean }).exists === false && Boolean(env[name]);
+      if (!check.fixAvailable && !optionalValueProvided) {
+        return { id: check.id, action, status: "skipped", details: "No change needed." };
+      }
+      return env[name]
+        ? { id: check.id, action, status: "planned", details: `Set ${name} from the environment.` }
+        : { id: check.id, action, status: "skipped", details: check.id === "dokku_user"
+          ? `${name} was not provided; the workflow will use its default.`
+          : `${name} was not provided in the environment; configure it manually.` };
     }
     if (!check.fixAvailable) {
       return { id: check.id, action, status: "skipped", details: "No change needed or no automated fix is available." };
@@ -438,6 +531,7 @@ function actionLabel(id: string): string {
   if (id === "claude_secret") return "Set Claude OAuth repository secret";
   if (id === "dependency_review") return "Set dependency review repository variable";
   if (id === "branch_protection") return "Configure default branch protection";
+  if (id.startsWith("dokku_")) return `Configure ${id.toUpperCase()}`;
   return "Review policy check";
 }
 
