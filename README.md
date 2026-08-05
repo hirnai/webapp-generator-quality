@@ -36,6 +36,8 @@ The generated workflow expects repository configuration:
 
 Use `github inspect` or `github plan` with `--deploy dokku` to verify these repository settings. `github apply --deploy dokku` installs missing values only when matching environment variables are present. Non-secret values are stored as repository variables; `DOKKU_SSH_PRIVATE_KEY` is sent to GitHub as a repository secret through stdin and is never included in reports or command arguments.
 
+These commands have separate responsibilities: `quality apply --deploy dokku` only generates or updates repository files, while `github apply --deploy dokku` applies repository variables and secrets for standalone CLI use. UI-triggered runs must continue to apply their `githubRepositorySettings` in the Software Architect runtime; invoking `quality apply` does not install those GitHub settings.
+
 `standard` does not create deployment files unless a deploy target is explicitly requested.
 
 ## Generated Files
