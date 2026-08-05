@@ -34,6 +34,8 @@ The generated workflow expects repository configuration:
 - `DOKKU_SSH_PRIVATE_KEY`: repository secret
 - `DOKKU_USER`: optional repository variable or secret, defaults to `dokku`
 
+Use `github inspect` or `github plan` with `--deploy dokku` to verify these repository settings. `github apply --deploy dokku` installs missing values only when matching environment variables are present. Non-secret values are stored as repository variables; `DOKKU_SSH_PRIVATE_KEY` is sent to GitHub as a repository secret through stdin and is never included in reports or command arguments.
+
 `standard` does not create deployment files unless a deploy target is explicitly requested.
 
 ## Generated Files

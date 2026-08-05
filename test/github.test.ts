@@ -173,6 +173,50 @@ describe("github policy", () => {
       }),
     );
   });
+
+  test("inspects Dokku variables and secrets without reading secret values", async () => {
+    const { runner } = fakeRunner({
+      variables: [{ name: "DOKKU_HOST", value: "example.test" }],
+      secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN" }, { name: "DOKKU_APP" }, { name: "DOKKU_SSH_PRIVATE_KEY" }],
+    });
+
+    const report = await inspectGitHubPolicy("owner/repo", { profile: "standard", deployTarget: "dokku", runner });
+
+    expect(report.checks.find((check) => check.id === "dokku_host")?.status).toBe("pass");
+    expect(report.checks.find((check) => check.id === "dokku_app")?.status).toBe("pass");
+    expect(report.checks.find((check) => check.id === "dokku_ssh_private_key")?.status).toBe("pass");
+    expect(report.checks.find((check) => check.id === "dokku_user")).toEqual(
+      expect.objectContaining({ status: "pass", actual: { exists: false } }),
+    );
+  });
+
+  test("plans missing Dokku settings as manual when environment values are absent", async () => {
+    const { runner } = fakeRunner({ secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN" }], variables: [] });
+    const report = await planGitHubPolicy("owner/repo", { profile: "standard", deployTarget: "dokku", runner, env: {} });
+
+    expect(report.plannedActions).toContainEqual(expect.objectContaining({ id: "dokku_host", status: "skipped" }));
+    expect(report.plannedActions).toContainEqual(expect.objectContaining({ id: "dokku_app", status: "skipped" }));
+    expect(report.plannedActions).toContainEqual(expect.objectContaining({ id: "dokku_ssh_private_key", status: "skipped" }));
+  });
+
+  test("applies provided Dokku values without exposing the private key", async () => {
+    const { runner, calls } = fakeRunner({ secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN" }], variables: [] });
+    const privateKey = "private-key-material";
+    const report = await applyGitHubPolicy("owner/repo", {
+      profile: "standard", deployTarget: "dokku", runner,
+      env: { DOKKU_HOST: "dokku.example", DOKKU_APP: "demo", DOKKU_SSH_PRIVATE_KEY: privateKey },
+    });
+
+    expect(JSON.stringify(report)).not.toContain(privateKey);
+    expect(calls).toContainEqual(expect.objectContaining({
+      args: ["secret", "set", "DOKKU_SSH_PRIVATE_KEY", "--repo", "owner/repo"], stdin: privateKey,
+    }));
+    expect(report.appliedActions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "dokku_host", status: "applied" }),
+      expect.objectContaining({ id: "dokku_app", status: "applied" }),
+      expect.objectContaining({ id: "dokku_ssh_private_key", status: "applied" }),
+    ]));
+  });
 });
 
 function fakeRunner(options: {
@@ -211,6 +255,8 @@ function fakeRunner(options: {
       if (args.join(" ") === "api --method PUT repos/owner/repo/branches/main/protection --input -") return json({});
       if (args.join(" ") === "secret set CLAUDE_CODE_OAUTH_TOKEN --repo owner/repo") return json({});
       if (args.join(" ") === "variable set ENABLE_DEPENDENCY_REVIEW --repo owner/repo --body true") return json({});
+      if (args[0] === "variable" && args[1] === "set") return json({});
+      if (args[0] === "secret" && args[1] === "set") return json({});
 
       return { stdout: "", stderr: `unexpected command: ${args.join(" ")}`, exitCode: 1 };
     },
