@@ -12,6 +12,7 @@ describe("detectRepo", () => {
       await writeJson(join(repoPath, "package.json"), {
         packageManager: "pnpm@10.0.0",
         scripts: {
+          check: "pnpm typecheck && pnpm test",
           lint: "eslint .",
           typecheck: "tsc --noEmit",
           build: "vite build",
@@ -27,7 +28,7 @@ describe("detectRepo", () => {
       expect(detected.packageManager).toBe("pnpm");
       expect(detected.packageManagerSource).toBe("package.json#packageManager");
       expect(detected.defaultBranch).toBe("main");
-      expect(detected.scripts).toEqual(["lint", "typecheck", "build"]);
+      expect(detected.scripts).toEqual(["check", "lint", "typecheck", "build"]);
       expect(detected.frameworks).toEqual(["nuxt"]);
     });
   });

@@ -5,6 +5,7 @@ import { exists, readText } from "./fs";
 import type { DetectedStack, PackageManager, ScriptName } from "./types";
 
 const SCRIPT_NAMES: ScriptName[] = [
+  "check",
   "lint",
   "typecheck",
   "test",

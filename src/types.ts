@@ -8,6 +8,7 @@ export type GitHubPolicySeverity = "info" | "low" | "medium" | "high";
 export type PackageManager = "bun" | "npm" | "pnpm" | "yarn" | "unknown";
 
 export type ScriptName =
+  | "check"
   | "lint"
   | "typecheck"
   | "test"
