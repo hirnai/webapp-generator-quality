@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { inspectHybridPrerequisite } from "./hybrid";
 import { applyRepo } from "./apply";
 import { applyGitHubPolicy, inspectGitHubPolicy, planGitHubPolicy } from "./github";
 import { inspectRepoWithOptions, planRepo } from "./plan";
@@ -47,7 +48,8 @@ async function main(argv: string[]): Promise<void> {
         ? await planRepo(args.repo, { profile: args.profile ?? "standard", includeContent: true, deployTarget: args.deployTarget })
         : await applyRepo(args.repo, args.profile ?? "standard", args.dryRun, args.deployTarget);
 
-  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  const evidence = args.command === "inspect" ? await inspectHybridPrerequisite(args.repo) : {};
+  process.stdout.write(`${JSON.stringify({ ...report, ...evidence }, null, 2)}\n`);
 }
 
 function parseArgs(argv: string[]) {
