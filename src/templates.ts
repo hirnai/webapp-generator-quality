@@ -133,10 +133,11 @@ jobs:
       - name: Verify candidate commit is still the current default-branch head
         if: github.event_name == 'workflow_run'
         run: |
+          branch=${shellSingleQuoted(detected.defaultBranch)}
           candidate_sha="\${{ github.event.workflow_run.head_sha }}"
-          current_sha="$(git ls-remote origin "refs/heads/${detected.defaultBranch}" | cut -f1)"
+          current_sha="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
           if [ "$candidate_sha" != "$current_sha" ]; then
-            echo "::error::Refusing to deploy $candidate_sha: ${detected.defaultBranch} is now at $current_sha. This run is stale (an out-of-order completion or a rerun of an old run) and would roll production back." >&2
+            echo "::error::Refusing to deploy $candidate_sha: $branch is now at $current_sha. This run is stale (an out-of-order completion or a rerun of an old run) and would roll production back." >&2
             exit 1
           fi
 
@@ -361,4 +362,15 @@ function trimYaml(value: string): string {
  */
 function yamlSingleQuoted(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
+}
+
+/**
+ * Renders a value as a single-quoted POSIX shell word, safe to embed directly in a
+ * `run:` script. Branch names may contain shell metacharacters (`"`, `` ` ``, `$()`,
+ * `;`, `|`, `&`, ...) that git permits but bash would otherwise interpret; single
+ * quotes suppress all expansion, so the only escape needed is for an embedded `'`
+ * itself (close the quote, emit an escaped literal quote, reopen the quote).
+ */
+function shellSingleQuoted(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
 }

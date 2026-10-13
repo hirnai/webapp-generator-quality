@@ -101,9 +101,23 @@ describe("templates", () => {
 
     expect(workflow).toContain("Verify candidate commit is still the current default-branch head");
     expect(workflow).toContain("if: github.event_name == 'workflow_run'");
-    expect(workflow).toContain('git ls-remote origin "refs/heads/master"');
+    expect(workflow).toContain("branch='master'");
+    expect(workflow).toContain('git ls-remote origin "refs/heads/$branch"');
     expect(workflow).toContain('if [ "$candidate_sha" != "$current_sha" ]; then');
     expect(workflow).toContain("exit 1");
+  });
+
+  test("shell-escapes a default branch name containing shell metacharacters in the freshness check", () => {
+    const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: 'a$(id)"`;|&b' });
+
+    expect(workflow).toContain("branch='a$(id)\"`;|&b'");
+    expect(workflow).not.toContain('git ls-remote origin "refs/heads/a$(id)');
+  });
+
+  test("shell-escapes a default branch name containing a single quote in the freshness check", () => {
+    const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: "a'b" });
+
+    expect(workflow).toContain("branch='a'\\''b'");
   });
 
   test("defines manual dispatch with its own ref input, separate from automatic deployment", () => {
