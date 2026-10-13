@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { detectRepo } from "./detect";
 import { readText, repoFile } from "./fs";
+import { renderFileLinesWorkflow } from "./file-lines-workflow";
 import {
   renderCiWorkflow,
   renderClaudeWorkflow,
@@ -35,6 +36,16 @@ type DesiredFile = {
 };
 
 const MINIMAL_FILES: DesiredFile[] = [
+  {
+    path: ".github/workflows/file-lines.yml",
+    title: "Source file line limit",
+    checkId: "file_line_limit",
+    render: renderFileLinesWorkflow,
+    drift: (content) => content === renderFileLinesWorkflow()
+      ? null
+      : "The file line limit workflow differs from the required 1,000-line guard.",
+    repair: (content) => isManagedWorkflow(content) ? renderFileLinesWorkflow() : null,
+  },
   {
     path: ".github/workflows/ci.yml",
     title: "GitHub Actions CI workflow",
@@ -295,7 +306,7 @@ async function planFileChanges(
             ? remainingDrift
               ? `${drift} Some issues still need manual attention: ${remainingDrift}`
               : drift
-            : `${drift} Add the permission manually because the workflow permissions block could not be patched safely.`,
+            : `${drift} Update the workflow manually because it could not be patched safely.`,
           ...(includeContent && repairedContent ? { content: repairedContent } : {}),
         });
         continue;

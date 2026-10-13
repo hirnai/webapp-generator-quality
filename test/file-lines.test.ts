@@ -48,6 +48,7 @@ describe("source file line limit", () => {
       await mkdir(join(repoPath, "scripts"));
       const scriptPath = join(repoPath, "scripts", "check-file-lines.ts");
       await copyFile(new URL("../scripts/check-file-lines.ts", import.meta.url), scriptPath);
+      await copyFile(new URL("../scripts/file-lines.mjs", import.meta.url), join(repoPath, "scripts", "file-lines.mjs"));
       const sourcePath = join(repoPath, "large.ts");
       await writeFile(sourcePath, "// line\n".repeat(1_001));
       const run = () => Bun.spawnSync([process.execPath, scriptPath], { cwd: repoPath });
@@ -59,7 +60,7 @@ describe("source file line limit", () => {
       await writeFile(sourcePath, "// line\n".repeat(1_000));
       const passed = run();
       expect(passed.exitCode).toBe(0);
-      expect(passed.stdout.toString()).toContain("File line limit passed: 2 source files checked");
+      expect(passed.stdout.toString()).toContain("File line limit passed: 3 source files checked");
     });
   });
 });
