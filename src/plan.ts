@@ -179,7 +179,9 @@ export async function planRepo(repoPath: string, options: PlanOptions): Promise<
     checks,
     plannedFileChanges: options.includeContent === false
       ? plannedFileChanges.map(({ content, previousContent, ...change }) => change)
-      : plannedFileChanges,
+      : options.includePreviousContent
+        ? plannedFileChanges
+        : plannedFileChanges.map(({ previousContent, ...change }) => change),
     appliedFileChanges: [],
     manualActionsNeeded,
   };

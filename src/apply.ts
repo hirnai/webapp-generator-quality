@@ -16,7 +16,7 @@ export async function applyRepo(
   dryRun: boolean,
   deployTarget?: DeployTarget,
 ): Promise<QualityReport> {
-  const report = await planRepo(repoPath, { profile, includeContent: true, deployTarget });
+  const report = await planRepo(repoPath, { profile, includeContent: true, includePreviousContent: true, deployTarget });
   const appliedFileChanges: FileChange[] = [];
 
   for (const change of report.plannedFileChanges) {

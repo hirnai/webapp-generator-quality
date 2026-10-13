@@ -64,6 +64,12 @@ export interface QualityReport {
 export interface PlanOptions {
   profile: Profile;
   includeContent?: boolean;
+  /**
+   * Internal: lets applyRepo read FileChange.previousContent for its
+   * concurrency check. Never set this from a public plan/preview caller —
+   * it would embed full pre-existing file contents in that output.
+   */
+  includePreviousContent?: boolean;
   deployTarget?: DeployTarget;
 }
 
