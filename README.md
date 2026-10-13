@@ -98,3 +98,20 @@ dependencies/build output and non-source files such as documentation and lockfil
 are excluded. A final newline does not count as an extra line. Split oversized
 files by responsibility before submitting a change. The full `bun run check`
 command includes this check, so the existing CI enforces the same limit.
+
+### Tracked exceptions
+
+An existing oversized file may use a first-line comment with a fixed cap and a
+GitHub issue URL (after the shebang for executable scripts):
+
+```ts
+// file-lines-exception: max=1481 issue=https://github.com/owner/repo/issues/123
+```
+
+Vue/markup files use `<!-- file-lines-exception: max=1481 issue=https://github.com/owner/repo/issues/123 -->`.
+The cap includes the exception comment. The checker prints accepted exceptions,
+fails if a file grows beyond its cap, and requires removal of the comment once
+the file reaches 1,000 lines or fewer. Malformed exceptions fail the check.
+Issue URLs are validated syntactically; the check does not query GitHub.
+Reviewers should only approve exceptions for existing debt with a tracking issue,
+and must not raise caps to accommodate growth.
