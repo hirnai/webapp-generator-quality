@@ -4,7 +4,7 @@ const START = "      # BEGIN managed source file limit\n";
 const END = "      # END managed source file limit\n";
 export const managedFileLinesSteps = () => START + renderFileLinesSteps() + END;
 
-type Step = { uses?: string; if?: unknown; with?: { path?: unknown; repository?: unknown; ref?: unknown } };
+type Step = { uses?: string; if?: unknown; with?: { "sparse-checkout"?: unknown; path?: unknown; repository?: unknown; ref?: unknown } };
 type Job = { "continue-on-error"?: unknown; if?: unknown; strategy?: unknown; steps?: Step[] };
 
 /** Patch only a conventional, unconditional CI job; preserve custom steps and jobs. */
@@ -25,7 +25,7 @@ export function repairCodeQualityWorkflow(content: string): string | null {
   const job = jobId && workflow.jobs[jobId];
   if (!job || job.if !== undefined || job["continue-on-error"] !== undefined || job.strategy || !Array.isArray(job.steps)) return null;
   const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-  if (!checkout || checkout.if !== undefined || checkout.with?.path || checkout.with?.repository || checkout.with?.ref) return null;
+  if (!checkout || checkout.if !== undefined || checkout.with?.path || checkout.with?.repository || checkout.with?.ref || checkout.with?.["sparse-checkout"] !== undefined) return null;
   if (!/^name: (?:CI|Code Quality)[ \t]*$/m.test(content)) return null;
   const renamed = content.replace(/^name: (?:CI|Code Quality)[ \t]*$/m, "name: Code Quality");
   const jobPattern = new RegExp(`(^  ${jobId}:\\n)([\\s\\S]*?)(?=^  [A-Za-z0-9_-]+:|$(?![\\s\\S]))`, "m");

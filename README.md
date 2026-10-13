@@ -77,8 +77,8 @@ New workflows publish the `check` status. After committing the migration, run
 `bun run src/cli.ts github apply <owner/repo> --profile standard` to require it.
 This adds `check` before removing the obsolete `file-lines` requirement, retaining
 other existing required checks on otherwise compliant protection. For custom job
-names such as `ci`, configure that actual status manually instead. Ruleset-based
-requirements also need manual migration. GitHub plan or permission restrictions
+names such as `ci`, configure that actual status manually instead. App-bound legacy checks and ruleset-based
+requirements need manual migration; failed cleanup is reported as blocked. GitHub plan or permission restrictions
 are reported as blocked. An existing managed Dokku deployment automatically follows the workflow rename
 from `CI` to `Code Quality`. Custom deployment triggers need manual review.
 

@@ -78,6 +78,25 @@ describe("unified code quality", () => {
     });
   });
 
+  test("checkout block scalars stay intact and managed deployment follows the rename", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github/workflows"), { recursive: true });
+      const ci = renderCiWorkflow(await detectRepo(repoPath))
+        .replace(/      # BEGIN managed source file limit\n[\s\S]*?      # END managed source file limit\n/, "")
+        .replace("name: Code Quality", "name: CI")
+        .replace("uses: actions/checkout@v7", "uses: actions/checkout@v7\n        with:\n          ssh-key: |\n            src\n            test");
+      await writeFile(join(repoPath, ".github/workflows/ci.yml"), ci);
+      const deploy = "# Managed by webapp-generator quality\nname: Deploy\non:\n  workflow_run:\n    workflows:\n      - CI\njobs:\n  custom: keep-me\n";
+      await writeFile(join(repoPath, ".github/workflows/deploy.yml"), deploy);
+      await applyRepo(repoPath, "minimal", false);
+      const updated = Bun.YAML.parse(await readFile(join(repoPath, ".github/workflows/ci.yml"), "utf8")) as any;
+      expect(updated.jobs.check.steps[0].with["ssh-key"]).toBe("src\ntest\n");
+      expect(updated.jobs.check.steps[1].name).toBe("Setup Node");
+      expect(await readFile(join(repoPath, ".github/workflows/deploy.yml"), "utf8"))
+        .toBe(deploy.replace("      - CI", "      - Code Quality"));
+    });
+  });
+
   test("conditional jobs and alternate checkouts cannot be certified", async () => {
     const ci = renderCiWorkflow(await detectRepo(import.meta.dir));
     expect(repairCodeQualityWorkflow(ci.replace("  check:\n", "  check:\n    if: false\n"))).toBeNull();
