@@ -37,6 +37,8 @@ test("generated Node guard accepts tracked TS/Vue exceptions and rejects growth,
     expect(run().exitCode).toBe(1);
     await writeFile(path, `#!/usr/bin/env bun\n// ${marker}\n` + "// line\n".repeat(1000));
     expect(run().exitCode).toBe(0);
+    await writeFile(path, "// See README for file-lines-exception: syntax\nexport const x = 1;\n");
+    expect(run().exitCode).toBe(0);
     await writeFile(path, "// line\n".repeat(1000));
     expect(run().exitCode).toBe(0);
   });
