@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { detectRepo } from "./detect";
 import { readText, repoFile } from "./fs";
-import { renderFileLinesWorkflow } from "./file-lines-workflow";
+import { codeQualityWorkflowDrift, repairCodeQualityWorkflow } from "./code-quality-workflow";
 import {
   renderCiWorkflow,
   renderClaudeWorkflow,
@@ -37,20 +37,12 @@ type DesiredFile = {
 
 const MINIMAL_FILES: DesiredFile[] = [
   {
-    path: ".github/workflows/file-lines.yml",
-    title: "Source file line limit",
-    checkId: "file_line_limit",
-    render: renderFileLinesWorkflow,
-    drift: (content) => content === renderFileLinesWorkflow()
-      ? null
-      : "The file line limit workflow differs from the required 1,000-line guard.",
-    repair: (content) => isManagedWorkflow(content) ? renderFileLinesWorkflow() : null,
-  },
-  {
     path: ".github/workflows/ci.yml",
     title: "GitHub Actions CI workflow",
     checkId: "ci_workflow",
     render: renderCiWorkflow,
+    drift: codeQualityWorkflowDrift,
+    repair: repairCodeQualityWorkflow,
   },
   {
     path: ".github/dependabot.yml",
@@ -123,6 +115,11 @@ function deployFileForTarget(target: DeployTarget): DesiredFile {
       checkId: "deploy_workflow_dokku",
       render: renderDokkuDeployWorkflow,
       drift: dokkuDeployWorkflowDrift,
+      repair: (content, detected) => {
+        if (!isManagedWorkflow(content)) return null;
+        const patched = content.replace(/^      - CI$/m, "      - Code Quality");
+        return dokkuDeployWorkflowDrift(patched) ? renderDokkuDeployWorkflow(detected) : patched;
+      },
     };
   }
 
@@ -168,7 +165,7 @@ export async function planRepo(repoPath: string, options: PlanOptions): Promise<
   const desiredFiles = filesForProfile(options.profile);
   const deployFiles = options.deployTarget ? [deployFileForTarget(options.deployTarget)] : [];
   const allDesiredFiles = [...desiredFiles, ...deployFiles];
-  const plannedFileChanges = await planFileChanges(resolvedRepo, detected, allDesiredFiles, options.includeContent ?? true);
+  const plannedFileChanges = await planFileChanges(resolvedRepo, detected, allDesiredFiles, true);
   const checks = await checksForFiles(resolvedRepo, detected, allDesiredFiles, options.profile === "secure", options.deployTarget);
   const manualActionsNeeded = [
     ...manualActionsForProfile(options.profile),
@@ -180,7 +177,9 @@ export async function planRepo(repoPath: string, options: PlanOptions): Promise<
     detected,
     selectedProfile: options.profile,
     checks,
-    plannedFileChanges,
+    plannedFileChanges: options.includeContent === false
+      ? plannedFileChanges.map(({ content, ...change }) => change)
+      : plannedFileChanges,
     appliedFileChanges: [],
     manualActionsNeeded,
   };
@@ -331,6 +330,36 @@ async function planFileChanges(
     });
   }
 
+  // Renaming CI must also migrate an existing managed deployment trigger,
+  // even when deployment creation was not explicitly requested.
+  const ciChange = changes.find((change) => change.path === ".github/workflows/ci.yml");
+  if (ciChange?.content && !changes.some((change) => change.path === ".github/workflows/deploy.yml")) {
+    const deployPath = ".github/workflows/deploy.yml";
+    const deploy = await readText(repoFile(repoPath, deployPath));
+    if (deploy && isManagedWorkflow(deploy) && /^      - CI$/m.test(deploy)) {
+      changes.push({
+        path: deployPath, action: "update", status: "planned",
+        details: "Follow the renamed Code Quality workflow before deploying.",
+        content: deploy.replace(/^      - CI$/m, "      - Code Quality"),
+      });
+    }
+  }
+
+  const legacyPath = ".github/workflows/file-lines.yml";
+  const legacy = await readText(repoFile(repoPath, legacyPath));
+  if (legacy !== null) {
+    const ci = changes.find((change) => change.path === ".github/workflows/ci.yml");
+    const nextCi = ci?.content ?? await readText(repoFile(repoPath, ".github/workflows/ci.yml"));
+    const canDelete = isManagedWorkflow(legacy) && nextCi !== null && codeQualityWorkflowDrift(nextCi) === null;
+    changes.push({
+      path: legacyPath,
+      action: canDelete ? "delete" : "manual",
+      status: canDelete ? "planned" : "skipped",
+      details: canDelete
+        ? "Remove the redundant managed workflow after integrating its guard into CI."
+        : "Preserve the legacy guard until CI is safely migrated; review custom workflows manually.",
+    });
+  }
   return changes;
 }
 
@@ -354,6 +383,7 @@ function dokkuDeployWorkflowDrift(content: string): string | null {
   if (!isManagedWorkflow(content)) return null;
 
   const issues: string[] = [];
+  if (/^      - CI$/m.test(content)) issues.push("Code Quality workflow trigger");
   if (!/workflow_run:/m.test(content)) issues.push("CI-gated `workflow_run` trigger");
   if (!/fetch-depth:\s*0/m.test(content)) issues.push("full git history checkout");
   if (!/DOKKU_HOST:/m.test(content)) issues.push("`DOKKU_HOST` configuration");

@@ -76,7 +76,7 @@ describe("templates", () => {
     expect(workflow).toContain("name: Deploy");
     expect(workflow).toContain("name: Deploy to Dokku");
     expect(workflow).toContain("workflow_run:");
-    expect(workflow).toContain("      - CI");
+    expect(workflow).toContain("      - Code Quality");
     expect(workflow).toContain("      - master");
     expect(workflow).toContain("github.event.workflow_run.conclusion == 'success'");
     expect(workflow).toContain("fetch-depth: 0");

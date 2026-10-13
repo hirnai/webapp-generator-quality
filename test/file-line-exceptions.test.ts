@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { checkFileLines } from "../scripts/check-file-lines";
-import { renderFileLinesWorkflow } from "../src/file-lines-workflow";
+import { renderFileLinesSteps } from "../src/file-lines-workflow";
 import { withTempRepo } from "./helpers";
 
 const issue = "https://github.com/owner/repo/issues/123";
@@ -12,8 +12,8 @@ const marker = `file-lines-exception: max=1002 issue=${issue}`;
 test("generated Node guard accepts tracked TS/Vue exceptions and rejects growth, stale and invalid comments", async () => {
   await withTempRepo(async (repo) => {
     execFileSync("git", ["init", "-q"], { cwd: repo });
-    const workflow = Bun.YAML.parse(renderFileLinesWorkflow()) as any;
-    const command = workflow.jobs["file-lines"].steps.find((s: any) => s.run).run;
+    const workflow = Bun.YAML.parse("steps:\n" + renderFileLinesSteps()) as any;
+    const command = workflow.steps.find((s: any) => s.run).run;
     const run = () => Bun.spawnSync(["bash", "-e", "-c", command], { cwd: repo });
     for (const [name, header] of [["large.ts", `// ${marker}`], ["Large.vue", `<!-- ${marker} -->`]]) {
       await writeFile(join(repo, name!), header + "\r\n" + "// line\r\n".repeat(1001));
