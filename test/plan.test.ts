@@ -1,0 +1,53 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, test } from "bun:test";
+import { planRepo } from "../src/plan";
+import { withTempRepo, writeJson } from "./helpers";
+
+const DRIFTED_CLAUDE_WORKFLOW = [
+  "# Managed by webapp-generator quality. Safe to regenerate.",
+  "name: Claude",
+  "on:",
+  "  issue_comment:",
+  "    types: [created]",
+  "jobs:",
+  "  claude:",
+  "    name: claude",
+  "    steps:",
+  "      - uses: anthropics/claude-code-action@v1",
+  "",
+].join("\n");
+
+describe("planRepo", () => {
+  test("does not expose previousContent by default", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "claude.yml"), DRIFTED_CLAUDE_WORKFLOW, "utf8");
+      await writeJson(join(repoPath, "package.json"), { scripts: { test: "bun test" } });
+
+      const report = await planRepo(repoPath, { profile: "standard", includeContent: true });
+
+      const claudeChange = report.plannedFileChanges.find((change) => change.path === ".github/workflows/claude.yml");
+      expect(claudeChange?.action).toBe("update");
+      expect(claudeChange?.content).toBeDefined();
+      expect(claudeChange?.previousContent).toBeUndefined();
+    });
+  });
+
+  test("exposes previousContent only when the caller explicitly opts in", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "claude.yml"), DRIFTED_CLAUDE_WORKFLOW, "utf8");
+      await writeJson(join(repoPath, "package.json"), { scripts: { test: "bun test" } });
+
+      const report = await planRepo(repoPath, {
+        profile: "standard",
+        includeContent: true,
+        includePreviousContent: true,
+      });
+
+      const claudeChange = report.plannedFileChanges.find((change) => change.path === ".github/workflows/claude.yml");
+      expect(claudeChange?.previousContent).toBe(DRIFTED_CLAUDE_WORKFLOW);
+    });
+  });
+});

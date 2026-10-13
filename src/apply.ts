@@ -1,6 +1,13 @@
 import { unlink } from "node:fs/promises";
 import { planRepo } from "./plan";
-import { repoFile, writeText } from "./fs";
+import {
+  ConcurrentModificationError,
+  UnsafeOutputPathError,
+  assertNoOutputSymlinks,
+  repoFile,
+  replaceManagedFile,
+  writeNewFile,
+} from "./fs";
 import type { DeployTarget, FileChange, Profile, QualityReport } from "./types";
 
 export async function applyRepo(
@@ -9,12 +16,23 @@ export async function applyRepo(
   dryRun: boolean,
   deployTarget?: DeployTarget,
 ): Promise<QualityReport> {
-  const report = await planRepo(repoPath, { profile, includeContent: true, deployTarget });
+  const report = await planRepo(repoPath, { profile, includeContent: true, includePreviousContent: true, deployTarget });
   const appliedFileChanges: FileChange[] = [];
 
   for (const change of report.plannedFileChanges) {
     if (change.action === "delete") {
-      if (!dryRun) await unlink(repoFile(report.repoPath, change.path));
+      if (!dryRun) {
+        try {
+          await assertNoOutputSymlinks(report.repoPath, change.path);
+          await unlink(repoFile(report.repoPath, change.path));
+        } catch (error) {
+          if (error instanceof UnsafeOutputPathError) {
+            appliedFileChanges.push({ ...change, status: "skipped", details: error.message });
+            continue;
+          }
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
       appliedFileChanges.push({ ...change, status: dryRun ? "planned" : "applied" });
       continue;
     }
@@ -35,7 +53,20 @@ export async function applyRepo(
       continue;
     }
 
-    await writeText(repoFile(report.repoPath, change.path), change.content);
+    try {
+      if (change.action === "create") {
+        await writeNewFile(report.repoPath, change.path, change.content);
+      } else {
+        await replaceManagedFile(report.repoPath, change.path, change.previousContent ?? "", change.content);
+      }
+    } catch (error) {
+      if (error instanceof UnsafeOutputPathError || error instanceof ConcurrentModificationError) {
+        appliedFileChanges.push({ ...change, status: "skipped", details: error.message });
+        continue;
+      }
+      throw error;
+    }
+
     appliedFileChanges.push({
       ...change,
       status: "applied",
@@ -45,7 +76,7 @@ export async function applyRepo(
 
   return {
     ...report,
-    plannedFileChanges: report.plannedFileChanges.map(({ content, ...change }) => change),
-    appliedFileChanges: appliedFileChanges.map(({ content, ...change }) => change),
+    plannedFileChanges: report.plannedFileChanges.map(({ content, previousContent, ...change }) => change),
+    appliedFileChanges: appliedFileChanges.map(({ content, previousContent, ...change }) => change),
   };
 }
