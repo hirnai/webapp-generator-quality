@@ -65,7 +65,7 @@ describe("detectRepo", () => {
     });
   });
 
-  test("detects the checked-out git branch as the default branch for workflow generation", async () => {
+  test("falls back to the checked-out branch when the repository has no remote", async () => {
     await withTempRepo(async (repoPath) => {
       spawnSync("git", ["init", "-b", "trunk"], { cwd: repoPath });
 
@@ -74,4 +74,67 @@ describe("detectRepo", () => {
       expect(detected.defaultBranch).toBe("trunk");
     });
   });
+
+  test("prefers the remote's default branch over the checked-out feature branch", async () => {
+    await withTempRepo(async (repoPath) => {
+      await initRepoWithRemoteDefault(repoPath, "main");
+      spawnSync("git", ["checkout", "-b", "feature/review"], { cwd: repoPath });
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("main");
+    });
+  });
+
+  test("resolves a non-main remote default branch", async () => {
+    await withTempRepo(async (repoPath) => {
+      await initRepoWithRemoteDefault(repoPath, "trunk");
+      spawnSync("git", ["checkout", "-b", "feature/review"], { cwd: repoPath });
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("trunk");
+    });
+  });
+
+  test("resolves the remote default branch even when HEAD is detached", async () => {
+    await withTempRepo(async (repoPath) => {
+      await initRepoWithRemoteDefault(repoPath, "main");
+      const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repoPath, encoding: "utf8" }).stdout.trim();
+      spawnSync("git", ["checkout", sha], { cwd: repoPath });
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("main");
+    });
+  });
+
+  test("falls back to main when there is no remote and HEAD is detached", async () => {
+    await withTempRepo(async (repoPath) => {
+      spawnSync("git", ["init", "-b", "trunk"], { cwd: repoPath });
+      await writeFile(join(repoPath, "README.md"), "x", "utf8");
+      spawnSync("git", ["add", "."], { cwd: repoPath });
+      spawnSync("git", ["-c", "user.email=a@a.com", "-c", "user.name=a", "commit", "-m", "init"], { cwd: repoPath });
+      const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repoPath, encoding: "utf8" }).stdout.trim();
+      spawnSync("git", ["checkout", sha], { cwd: repoPath });
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("main");
+    });
+  });
 });
+
+async function initRepoWithRemoteDefault(repoPath: string, defaultBranch: string): Promise<void> {
+  // Nested under repoPath so withTempRepo's cleanup removes it too.
+  const remotePath = join(repoPath, ".remote");
+  await mkdir(remotePath, { recursive: true });
+  spawnSync("git", ["init", "--bare", "-b", defaultBranch, remotePath]);
+  spawnSync("git", ["init", "-b", defaultBranch], { cwd: repoPath });
+  await writeFile(join(repoPath, "README.md"), "x", "utf8");
+  spawnSync("git", ["add", "README.md"], { cwd: repoPath });
+  spawnSync("git", ["-c", "user.email=a@a.com", "-c", "user.name=a", "commit", "-m", "init"], { cwd: repoPath });
+  spawnSync("git", ["remote", "add", "origin", remotePath], { cwd: repoPath });
+  spawnSync("git", ["push", "origin", defaultBranch], { cwd: repoPath });
+  spawnSync("git", ["remote", "set-head", "origin", defaultBranch], { cwd: repoPath });
+}

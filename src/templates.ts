@@ -18,7 +18,7 @@ on:
   pull_request:
   push:
     branches:
-      - ${detected.defaultBranch}
+      - ${yamlSingleQuoted(detected.defaultBranch)}
   workflow_dispatch:
 
 permissions:
@@ -78,6 +78,7 @@ jobs:
 }
 
 export function renderDokkuDeployWorkflow(detected: DetectedStack): string {
+  const defaultBranch = yamlSingleQuoted(detected.defaultBranch);
   return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
 name: Deploy
 
@@ -88,8 +89,13 @@ on:
     types:
       - completed
     branches:
-      - ${detected.defaultBranch}
+      - ${defaultBranch}
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to deploy. Defaults to the current default-branch head. Manual dispatch is authorized by repository write access and bypasses the automatic push/same-repository/current-head checks below.
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -101,7 +107,17 @@ concurrency:
 jobs:
   deploy:
     name: Deploy to Dokku
-    if: \${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Automatic deploys trust only a successful Code Quality run triggered by a push
+    # (never pull_request) from this repository (never a fork) on the default branch.
+    # A matching branch name alone is not enough: a fork can name a branch identically.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == ${defaultBranch}
+      )
     runs-on: ubuntu-latest
     env:
       DOKKU_HOST: \${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}
@@ -111,8 +127,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: \${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: \${{ github.event.inputs.ref || github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+
+      - name: Verify candidate commit is still the current default-branch head
+        if: github.event_name == 'workflow_run'
+        run: |
+          candidate_sha="\${{ github.event.workflow_run.head_sha }}"
+          current_sha="$(git ls-remote origin "refs/heads/${detected.defaultBranch}" | cut -f1)"
+          if [ "$candidate_sha" != "$current_sha" ]; then
+            echo "::error::Refusing to deploy $candidate_sha: ${detected.defaultBranch} is now at $current_sha. This run is stale (an out-of-order completion or a rerun of an old run) and would roll production back." >&2
+            exit 1
+          fi
 
       - name: Validate deploy configuration
         run: |
@@ -325,4 +351,14 @@ function dependabotEntry(ecosystem: string, directory: string, interval: string)
 
 function trimYaml(value: string): string {
   return `${value.trimEnd()}\n`;
+}
+
+/**
+ * Renders a value as a single-quoted YAML scalar, safe for branch names that could
+ * otherwise be misparsed as YAML plain scalars (e.g. "true", "null", values containing
+ * ":" or "#"). The same escaping is valid inside a GitHub Actions expression string
+ * (`'` is escaped as `''` in both grammars), so this also covers `if:` comparisons.
+ */
+function yamlSingleQuoted(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
 }
