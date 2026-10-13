@@ -61,3 +61,12 @@ The quality report also checks for a deployment-like GitHub Actions workflow suc
 bun install
 bun run check
 ```
+
+Source files have a maximum of **1,000 lines**, including comments and blank lines.
+`bun run check:file-lines` checks JavaScript and TypeScript files (`.js`, `.jsx`,
+`.ts`, `.tsx`, `.mjs`, `.cjs`, `.mts`, `.cts`) throughout the repository, including
+tests and scripts. It includes tracked and non-ignored untracked files; ignored
+dependencies/build output and non-source files such as documentation and lockfiles
+are excluded. A final newline does not count as an extra line. Split oversized
+files by responsibility before submitting a change. The full `bun run check`
+command includes this check, so the existing CI enforces the same limit.
