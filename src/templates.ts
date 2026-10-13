@@ -1,3 +1,4 @@
+import { managedFileLinesSteps } from "./code-quality-workflow";
 import type { DetectedStack, PackageManager, ScriptName } from "./types";
 
 export function renderCiWorkflow(detected: DetectedStack): string {
@@ -11,13 +12,14 @@ export function renderCiWorkflow(detected: DetectedStack): string {
         run: ${runtimeVersionCommand(detected.packageManager)}
 `;
 
-  return trimYaml(`name: CI
+  return trimYaml(`name: Code Quality
 
 on:
   pull_request:
   push:
     branches:
-      - main
+      - ${detected.defaultBranch}
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,6 +31,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+${managedFileLinesSteps()}
 ${setup}
       - name: Install dependencies
         run: ${install}
@@ -81,7 +84,7 @@ name: Deploy
 on:
   workflow_run:
     workflows:
-      - CI
+      - Code Quality
     types:
       - completed
     branches:

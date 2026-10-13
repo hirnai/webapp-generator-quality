@@ -7,7 +7,6 @@ import {
   type CommandResult,
 } from "../src/github";
 import { renderCiWorkflow } from "../src/templates";
-import { renderFileLinesWorkflow } from "../src/file-lines-workflow";
 import { detectRepo } from "../src/detect";
 
 type Call = { command: string; args: string[]; stdin?: string };
@@ -30,14 +29,13 @@ describe("github policy", () => {
     const put = calls.find((call) => call.args.includes("PUT"));
     const contexts = JSON.parse(put!.stdin!).required_status_checks.contexts;
     const ci = Bun.YAML.parse(renderCiWorkflow(await detectRepo(import.meta.dir))) as { jobs: Record<string, unknown> };
-    const guard = Bun.YAML.parse(renderFileLinesWorkflow()) as { jobs: Record<string, unknown> };
-    expect(contexts).toEqual([...Object.keys(ci.jobs), ...Object.keys(guard.jobs)]);
+    expect(contexts).toEqual(Object.keys(ci.jobs));
   });
 
-  test("adds file-lines to otherwise compliant protection without replacing stronger settings", async () => {
+  test("migrates file-lines on otherwise compliant protection without replacing stronger settings", async () => {
     const { runner, calls } = fakeRunner({ branchProtection: json({
       required_pull_request_reviews: { required_approving_review_count: 2 },
-      required_status_checks: { contexts: ["check", "security-scan"] },
+      required_status_checks: { contexts: ["check", "security-scan", "file-lines"] },
       enforce_admins: { enabled: true },
       required_conversation_resolution: { enabled: true },
       allow_force_pushes: { enabled: false },
@@ -45,16 +43,18 @@ describe("github policy", () => {
     }) });
     const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
     expect(calls.some((call) => call.args.includes("PUT"))).toBe(false);
+    const removal = calls.find((call) => call.args.includes("DELETE"));
+    expect(JSON.parse(removal!.stdin!)).toEqual({ contexts: ["file-lines"] });
     const post = calls.find((call) => call.args.includes("POST"));
     expect(post?.args).toEqual(["api", "--method", "POST", "repos/owner/repo/branches/main/protection/required_status_checks/contexts", "--input", "-"]);
-    expect(JSON.parse(post!.stdin!)).toEqual({ contexts: ["file-lines"] });
+    expect(JSON.parse(post!.stdin!)).toEqual({ contexts: ["check"] });
     expect(report.appliedActions).toContainEqual(expect.objectContaining({ id: "file_line_limit", status: "applied" }));
   });
 
-  test("does not add file-lines again when it is already an app-bound required check", async () => {
+  test("does not add check again when it is already an app-bound required check", async () => {
     const { runner, calls } = fakeRunner({ branchProtection: json({
       required_pull_request_reviews: { required_approving_review_count: 1 },
-      required_status_checks: { contexts: ["check"], checks: [{ context: "file-lines", app_id: 123 }] },
+      required_status_checks: { contexts: [], checks: [{ context: "check", app_id: 123 }] },
       required_conversation_resolution: { enabled: true },
       allow_force_pushes: { enabled: false },
       allow_deletions: { enabled: false },
@@ -62,6 +62,32 @@ describe("github policy", () => {
     const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
     expect(report.checks).toContainEqual(expect.objectContaining({ id: "file_line_limit", status: "pass" }));
     expect(calls.some((call) => call.args.includes("POST") || call.args.includes("PUT"))).toBe(false);
+  });
+
+  test.each([403, 404, 500])("reports legacy cleanup HTTP %s as blocked instead of aborting apply", async (status) => {
+    const { runner, calls } = fakeRunner({
+      branchProtection: json({ required_status_checks: { contexts: ["check", "file-lines"] } }),
+      deleteContextResult: { stdout: "", stderr: `HTTP ${status}`, exitCode: 1 },
+    });
+    const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
+    expect(calls.some((call) => call.args.includes("POST"))).toBe(true);
+    expect(report.appliedActions).toContainEqual(expect.objectContaining({
+      id: "file_line_limit", status: "blocked", details: expect.stringContaining("could not remove"),
+    }));
+  });
+
+  test("reports app-bound legacy requirements for manual cleanup without claiming removal", async () => {
+    const { runner, calls } = fakeRunner({ branchProtection: json({
+      required_pull_request_reviews: { required_approving_review_count: 2 },
+      required_status_checks: { contexts: ["check"], checks: [{ context: "file-lines", app_id: 123 }] },
+      required_conversation_resolution: { enabled: true },
+      allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false },
+    }) });
+    const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
+    expect(calls.some((call) => call.args.includes("DELETE"))).toBe(false);
+    expect(report.appliedActions).toContainEqual(expect.objectContaining({
+      id: "file_line_limit", status: "blocked", details: expect.stringContaining("app-bound"),
+    }));
   });
 
   test("parses repo settings API responses", async () => {
@@ -268,6 +294,7 @@ function fakeRunner(options: {
   secrets?: Array<{ name: string }>;
   variables?: Array<{ name: string; value: string }>;
   branchProtection?: CommandResult;
+  deleteContextResult?: CommandResult;
 } = {}): { runner: (command: string, args: string[], commandOptions?: { stdin?: string }) => Promise<CommandResult>; calls: Call[] } {
   const calls: Call[] = [];
   const repo = options.repo ?? baseRepo;
@@ -297,6 +324,7 @@ function fakeRunner(options: {
       if (args.join(" ") === "api repos/owner/repo/branches/main/protection") return branchProtection;
       if (args.join(" ") === "api --method PATCH repos/owner/repo --field delete_branch_on_merge=true --field allow_squash_merge=true --field allow_merge_commit=false --field allow_rebase_merge=false --field allow_auto_merge=false") return json({});
       if (args.join(" ") === "api --method PUT repos/owner/repo/branches/main/protection --input -") return json({});
+      if (args.includes("DELETE")) return options.deleteContextResult ?? json([]);
       if (args.join(" ") === "api --method POST repos/owner/repo/branches/main/protection/required_status_checks/contexts --input -") return json(["check", "file-lines"]);
       if (args.join(" ") === "secret set CLAUDE_CODE_OAUTH_TOKEN --repo owner/repo") return json({});
       if (args.join(" ") === "variable set ENABLE_DEPENDENCY_REVIEW --repo owner/repo --body true") return json({});

@@ -1,3 +1,4 @@
+import { unlink } from "node:fs/promises";
 import { planRepo } from "./plan";
 import { repoFile, writeText } from "./fs";
 import type { DeployTarget, FileChange, Profile, QualityReport } from "./types";
@@ -12,6 +13,11 @@ export async function applyRepo(
   const appliedFileChanges: FileChange[] = [];
 
   for (const change of report.plannedFileChanges) {
+    if (change.action === "delete") {
+      if (!dryRun) await unlink(repoFile(report.repoPath, change.path));
+      appliedFileChanges.push({ ...change, status: dryRun ? "planned" : "applied" });
+      continue;
+    }
     if ((change.action !== "create" && change.action !== "update") || !change.content) {
       appliedFileChanges.push({
         ...change,

@@ -45,7 +45,6 @@ These commands have separate responsibilities: `quality apply --deploy dokku` on
 ## Generated Files
 
 - `.github/workflows/ci.yml`
-- `.github/workflows/file-lines.yml`
 - `.github/dependabot.yml`
 - `.github/workflows/dependency-review.yml`
 - `.github/pull_request_template.md`
@@ -60,27 +59,28 @@ The quality report also checks for a deployment-like GitHub Actions workflow suc
 
 ## Consumer repository file limit
 
-Every profile installs `.github/workflows/file-lines.yml`. Its `file-lines` job
-fails when a source file exceeds **1,000 lines**, including comments and blank
-lines. It runs on pull requests and pushes and can also be dispatched manually.
-The workflow embeds the same checker used locally here, requires no dependency
-installation or consumer `check` script, and is independent of any existing CI.
+Every profile installs a single **Code Quality** workflow at
+`.github/workflows/ci.yml`. The source-file limit runs before dependency
+installation and the repository's existing checks in the same job. Its embedded
+Node checker requires no consumer dependency or script and rejects source files
+above **1,000 lines**, including comments and blank lines.
 
-To adopt it in an existing consumer repository:
+Run `bun run src/cli.ts quality apply <repo> --profile standard` to adopt it.
+Existing conventional `check` or `ci` jobs are patched in place, preserving their
+job names, custom steps, other jobs, and triggers. The managed guard is refreshed
+on subsequent applies. The old managed `file-lines.yml` is removed only after CI
+has a valid replacement. Unsupported workflows and custom legacy guards are
+preserved and reported for manual migration. Review the generated diff and commit
+it; updating this tool alone does not modify consumer repositories.
 
-1. Run `bun run src/cli.ts quality apply <repo> --profile standard`.
-2. Commit and push the generated workflow.
-3. Run `bun run src/cli.ts github apply <owner/repo> --profile standard` to require
-   `file-lines` in default-branch protection, or add that required check manually
-   in the repository's ruleset. This is separate from generating repository files.
-
-The new required check is added to otherwise compliant protection without
-replacing existing checks. If GitHub permissions or plan restrictions prevent
-configuration, the report marks it blocked. Managed file-limit workflows are
-refreshed on subsequent applies. An unmanaged file at the same path is preserved
-and reported for manual repair; it is not certified as enforcing the limit.
-Existing consumer repositories receive these changes when the tool is rerun;
-updating the generator alone does not modify them.
+New workflows publish the `check` status. After committing the migration, run
+`bun run src/cli.ts github apply <owner/repo> --profile standard` to require it.
+This adds `check` before removing the obsolete `file-lines` requirement, retaining
+other existing required checks on otherwise compliant protection. For custom job
+names such as `ci`, configure that actual status manually instead. App-bound legacy checks and ruleset-based
+requirements need manual migration; failed cleanup is reported as blocked. GitHub plan or permission restrictions
+are reported as blocked. An existing managed Dokku deployment automatically follows the workflow rename
+from `CI` to `Code Quality`. Custom deployment triggers need manual review.
 
 ## Development
 
