@@ -1,5 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { describe, expect, test } from "bun:test";
 import { applyRepo } from "../src/apply";
 import { exists } from "../src/fs";
@@ -367,6 +368,43 @@ describe("applyRepo", () => {
       expect(workflow).not.toContain("name: Claude");
       expect(workflow).not.toContain("    name: claude");
       expect(workflow).not.toContain("actions: read");
+    });
+  });
+
+  test("refuses to write through a symlinked .github directory", async () => {
+    await withTempRepo(async (repoPath) => {
+      const externalPath = await mkdtemp(join(tmpdir(), "quality-external-"));
+      try {
+        await symlink(externalPath, join(repoPath, ".github"), "dir");
+        await writeJson(join(repoPath, "package.json"), { scripts: { test: "bun test" } });
+
+        const report = await applyRepo(repoPath, "minimal", false);
+
+        const ciChange = report.appliedFileChanges.find((change) => change.path === ".github/workflows/ci.yml");
+        expect(ciChange?.status).toBe("skipped");
+        expect(ciChange?.details).toMatch(/symlink/i);
+        expect(await readdir(externalPath)).toEqual([]);
+        expect(await readlink(join(repoPath, ".github"))).toBe(externalPath);
+      } finally {
+        await rm(externalPath, { recursive: true, force: true });
+      }
+    });
+  });
+
+  test("leaves a dangling output symlink unchanged instead of writing through it", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      const target = join(repoPath, "..", "quality-dangling-target-does-not-exist");
+      const linkPath = join(repoPath, ".github", "workflows", "ci.yml");
+      await symlink(target, linkPath);
+      await writeJson(join(repoPath, "package.json"), { scripts: { test: "bun test" } });
+
+      const report = await applyRepo(repoPath, "minimal", false);
+
+      const ciChange = report.appliedFileChanges.find((change) => change.path === ".github/workflows/ci.yml");
+      expect(ciChange?.status).toBe("skipped");
+      expect(ciChange?.details).toMatch(/symlink/i);
+      expect(await readlink(linkPath)).toBe(target);
     });
   });
 });

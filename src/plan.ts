@@ -178,7 +178,7 @@ export async function planRepo(repoPath: string, options: PlanOptions): Promise<
     selectedProfile: options.profile,
     checks,
     plannedFileChanges: options.includeContent === false
-      ? plannedFileChanges.map(({ content, ...change }) => change)
+      ? plannedFileChanges.map(({ content, previousContent, ...change }) => change)
       : plannedFileChanges,
     appliedFileChanges: [],
     manualActionsNeeded,
@@ -306,7 +306,7 @@ async function planFileChanges(
               ? `${drift} Some issues still need manual attention: ${remainingDrift}`
               : drift
             : `${drift} Update the workflow manually because it could not be patched safely.`,
-          ...(includeContent && repairedContent ? { content: repairedContent } : {}),
+          ...(includeContent && repairedContent ? { content: repairedContent, previousContent: existingContent } : {}),
         });
         continue;
       }
@@ -341,6 +341,7 @@ async function planFileChanges(
         path: deployPath, action: "update", status: "planned",
         details: "Follow the renamed Code Quality workflow before deploying.",
         content: deploy.replace(/^      - CI$/m, "      - Code Quality"),
+        previousContent: deploy,
       });
     }
   }

@@ -41,6 +41,8 @@ export interface FileChange {
   status: ChangeStatus;
   details: string;
   content?: string;
+  /** Content observed at planning time; apply uses this to detect concurrent edits before replacing. */
+  previousContent?: string;
 }
 
 export interface ManualAction {
