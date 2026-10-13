@@ -37,19 +37,36 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
   };
 }
 
+/**
+ * Resolves the repository's default branch, which may differ from the branch
+ * currently checked out (e.g. a feature branch or a detached HEAD). Priority:
+ *   1. The local mirror of the remote's HEAD symref (`refs/remotes/origin/HEAD`),
+ *      set by `git clone` / `git remote set-head origin -a`. This is authoritative
+ *      remote metadata and does not depend on what is currently checked out.
+ *   2. The checked-out branch, as a documented fallback for repositories with no
+ *      configured remote (e.g. a freshly `git init`'d project).
+ *   3. "main", if neither is available (e.g. detached HEAD with no remote).
+ */
 function detectDefaultBranch(repoPath: string): string {
+  return resolveOriginDefaultBranch(repoPath) ?? resolveCurrentBranch(repoPath) ?? "main";
+}
+
+function resolveOriginDefaultBranch(repoPath: string): string | null {
+  const result = spawnSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], {
+    cwd: repoPath,
+    encoding: "utf8",
+  });
+  if (result.status !== 0) return null;
+  const [, branch] = result.stdout.trim().match(/^origin\/(.+)$/) ?? [];
+  return branch || null;
+}
+
+function resolveCurrentBranch(repoPath: string): string | null {
   const currentBranch = spawnSync("git", ["branch", "--show-current"], {
     cwd: repoPath,
     encoding: "utf8",
   }).stdout.trim();
-  if (currentBranch) return currentBranch;
-
-  const originHead = spawnSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], {
-    cwd: repoPath,
-    encoding: "utf8",
-  }).stdout.trim();
-  const [, branch] = originHead.match(/^origin\/(.+)$/) ?? [];
-  return branch || "main";
+  return currentBranch || null;
 }
 
 function parsePackageJson(text: string | null): Record<string, unknown> | null {
