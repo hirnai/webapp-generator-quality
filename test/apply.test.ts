@@ -16,7 +16,7 @@ describe("applyRepo", () => {
 
       const report = await applyRepo(repoPath, "minimal", true);
 
-      expect(report.appliedFileChanges.filter((change) => change.status === "planned")).toHaveLength(4);
+      expect(report.appliedFileChanges.filter((change) => change.status === "planned")).toHaveLength(5);
       expect(await exists(join(repoPath, ".github", "workflows", "ci.yml"))).toBe(false);
     });
   });

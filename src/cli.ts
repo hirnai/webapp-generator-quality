@@ -121,6 +121,7 @@ function renderGitHubHuman(report: GitHubPolicyReport): string {
   const branch = report.checks.find((check) => check.id === "branch_protection")?.details ?? "unknown";
   const secret = report.checks.find((check) => check.id === "claude_secret")?.status ?? "unknown";
   const dependency = report.checks.find((check) => check.id === "dependency_review")?.details ?? "unknown";
+  const fileLines = report.checks.find((check) => check.id === "file_line_limit")?.details ?? "unknown";
 
   return `github quality ${report.profile}
 repo: ${report.repo}
@@ -128,6 +129,7 @@ merge settings: ${merge}
 branch protection: ${branch}
 claude secret: ${secret}
 dependency review: ${dependency}
+file line limit: ${fileLines}
 `;
 }
 
@@ -143,7 +145,7 @@ function printHelp(): void {
   bun run src/cli.ts github apply <owner/repo> --profile standard --deploy dokku --json
 
 Profiles:
-  minimal   CI + Dependabot + PR template
+  minimal   CI + file line limit + Dependabot + PR template
   standard  minimal + dependency review + Claude review docs + SECURITY/CODEOWNERS
   secure    standard + manual CodeQL, secret scanning, and ruleset recommendations
 
