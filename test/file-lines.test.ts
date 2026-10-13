@@ -34,6 +34,7 @@ describe("source file line limit", () => {
 
       expect(await checkFileLines(repoPath)).toEqual({
         checkedFiles: 3,
+        exceptions: [],
         violations: [
           { path: "future/new file.tsx", lines: 1_001 },
           { path: "tracked.ts", lines: 1_001 },
