@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { isMap, isScalar, parseDocument, type Node, type Pair, type YAMLMap } from "yaml";
 import { detectRepo } from "./detect";
 import { readText, repoFile } from "./fs";
 import { codeQualityWorkflowDrift, repairCodeQualityWorkflow } from "./code-quality-workflow";
@@ -366,12 +367,12 @@ async function planFileChanges(
   return changes;
 }
 
-function claudeWorkflowDrift(content: string): string | null {
+export function claudeWorkflowDrift(content: string): string | null {
   if (!/uses:\s*anthropics\/claude-code-action@/m.test(content)) return null;
 
   const managed = isManagedWorkflow(content);
   const issues: string[] = [];
-  if (!hasTopLevelActionsPermission(content)) issues.push("`permissions.actions: read`");
+  if (!hasEffectiveActionsPermission(content)) issues.push("`permissions.actions: read`");
   if (managed && /^name:\s*Claude\s*(?:#.*)?$/m.test(content)) issues.push("workflow name `Code Review`");
   if (managed && /^\s+name:\s*claude\s*(?:#.*)?$/m.test(content)) issues.push("job name `code-review`");
 
@@ -400,7 +401,7 @@ function dokkuDeployWorkflowDrift(content: string): string | null {
     : null;
 }
 
-function repairClaudeWorkflow(content: string): string | null {
+export function repairClaudeWorkflow(content: string): string | null {
   if (!isManagedWorkflow(content)) return null;
 
   let repaired = content;
@@ -409,7 +410,7 @@ function repairClaudeWorkflow(content: string): string | null {
     .replace(/^name:\s*Claude\s*(?:#.*)?$/m, "name: Code Review")
     .replace(/^(\s+)name:\s*claude\s*(?:#.*)?$/m, "$1name: code-review");
 
-  if (hasTopLevelActionsPermission(repaired)) return repaired;
+  if (hasEffectiveActionsPermission(repaired)) return repaired;
 
   const repairedWithPermission = addActionsReadPermission(repaired);
   if (repairedWithPermission) return repairedWithPermission;
@@ -418,48 +419,87 @@ function repairClaudeWorkflow(content: string): string | null {
 }
 
 function addActionsReadPermission(content: string): string | null {
-  if (hasTopLevelActionsPermission(content)) return content;
+  const parsed = parseWorkflow(content);
+  if (!parsed || parsed.actionJobs.some((job) => job.hasOverride && !job.grantsActions)) return null;
 
-  const lines = content.split("\n");
-  const permissionsIndex = lines.findIndex((line) => /^permissions:\s*(?:#.*)?$/.test(line));
-  if (permissionsIndex === -1) return null;
-
-  const firstPermission = lines.slice(permissionsIndex + 1).find((line) => /^\s+\S/.test(line));
-  const indent = firstPermission?.match(/^(\s+)/)?.[1] ?? "  ";
-  let insertIndex = permissionsIndex + 1;
-
-  for (let index = permissionsIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (line === undefined) break;
-    if (line.trim() === "") continue;
-    if (!/^\s/.test(line)) break;
-    if (/^\s+[A-Za-z0-9_-]+:/.test(line)) {
-      insertIndex = index + 1;
+  const permissions = parsed.document.get("permissions", true);
+  if (isMap(permissions)) {
+    const actions = mapPair(permissions, "actions");
+    if (actions) {
+      if (!isScalar(actions.value) || !actions.value.range) return null;
+      return replaceRange(content, actions.value.range, "read");
     }
+
+    if (!permissions.range) return null;
+    if (permissions.flow) {
+      const close = content.lastIndexOf("}", permissions.range[1]);
+      if (close < permissions.range[0]) return null;
+      let insertion = close;
+      while (insertion > permissions.range[0] && /[ \t]/.test(content[insertion - 1] ?? "")) insertion -= 1;
+      const separator = permissions.items.length ? ", " : "";
+      return content.slice(0, insertion) + `${separator}actions: read` + content.slice(insertion);
+    }
+
+    const firstKey = permissions.items[0]?.key as Node | null | undefined;
+    const keyStart = firstKey?.range?.[0];
+    const lineStart = keyStart === undefined ? -1 : content.lastIndexOf("\n", keyStart - 1);
+    const indent = keyStart === undefined ? "  " : content.slice(lineStart + 1, keyStart);
+    return content.slice(0, permissions.range[1]) + `${indent}actions: read\n` + content.slice(permissions.range[1]);
   }
 
-  lines.splice(insertIndex, 0, `${indent}actions: read`);
-  return lines.join("\n");
+  if (permissions !== undefined) return null;
+  const root = parsed.document.contents;
+  if (!isMap(root)) return null;
+  const jobs = mapPair(root, "jobs");
+  if (!isScalar(jobs?.key) || !jobs.key.range) return null;
+  return content.slice(0, jobs.key.range[0]) + "permissions:\n  actions: read\n\n" + content.slice(jobs.key.range[0]);
 }
 
 function isManagedWorkflow(content: string): boolean {
   return content.includes("Managed by webapp-generator quality");
 }
 
-function hasTopLevelActionsPermission(content: string): boolean {
-  const lines = content.split("\n");
-  const permissionsIndex = lines.findIndex((line) => /^permissions:\s*(?:#.*)?$/.test(line));
-  if (permissionsIndex === -1) return false;
+function hasEffectiveActionsPermission(content: string): boolean {
+  const parsed = parseWorkflow(content);
+  if (!parsed || !parsed.actionJobs.length) return false;
+  const topLevelGrant = grantsActions(parsed.document.get("permissions", true));
+  return parsed.actionJobs.every((job) => job.hasOverride ? job.grantsActions : topLevelGrant);
+}
 
-  for (let index = permissionsIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (line === undefined) break;
-    if (line.trim() === "") continue;
-    if (!/^\s/.test(line)) break;
-    if (/^\s+actions:\s*(read|write)\s*(?:#.*)?$/.test(line)) return true;
+function parseWorkflow(content: string): {
+  document: ReturnType<typeof parseDocument>;
+  actionJobs: Array<{ hasOverride: boolean; grantsActions: boolean }>;
+} | null {
+  const document = parseDocument(content, { uniqueKeys: true });
+  if (document.errors.length) return null;
+  const jobs = document.get("jobs", true);
+  if (!isMap(jobs)) return { document, actionJobs: [] };
+
+  const actionJobs = jobs.items.flatMap((job) => {
+    if (!isMap(job.value)) return [];
+    const value = job.value.toJSON() as { steps?: Array<{ uses?: unknown }> };
+    if (!value.steps?.some((step) => typeof step?.uses === "string"
+      && step.uses.startsWith("anthropics/claude-code-action@"))) return [];
+    const permissions = job.value.get("permissions", true);
+    return [{ hasOverride: permissions !== undefined, grantsActions: grantsActions(permissions) }];
+  });
+  return { document, actionJobs };
+}
+
+function grantsActions(permissions: unknown): boolean {
+  if (isMap(permissions)) {
+    const value = mapPair(permissions, "actions")?.value;
+    return isScalar(value) && (value.value === "read" || value.value === "write");
   }
+  return isScalar(permissions) && (permissions.value === "read-all" || permissions.value === "write-all");
+}
 
-  return false;
+function mapPair(map: YAMLMap, key: string): Pair | undefined {
+  return map.items.find((pair) => isScalar(pair.key) && pair.key.value === key);
+}
+
+function replaceRange(content: string, range: NonNullable<Node["range"]>, replacement: string): string {
+  return content.slice(0, range[0]) + replacement + content.slice(range[1]);
 }
 
 function manualActionsForProfile(profile: Profile): ManualAction[] {

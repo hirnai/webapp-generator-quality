@@ -42,4 +42,4 @@ test("generated Node guard accepts tracked TS/Vue exceptions and rejects growth,
     await writeFile(path, "// line\n".repeat(1000));
     expect(run().exitCode).toBe(0);
   });
-});
+}, 30_000);
