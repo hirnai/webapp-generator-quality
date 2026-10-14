@@ -81,6 +81,9 @@ export interface GitHubPolicyCheck {
   details: string;
   desired?: unknown;
   actual?: unknown;
+  /** Effective payload that would be sent, merged with the existing configuration. */
+  proposed?: unknown;
+  changes?: string[];
   fixAvailable: boolean;
 }
 

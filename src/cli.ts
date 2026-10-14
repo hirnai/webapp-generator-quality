@@ -118,7 +118,9 @@ function renderGitHubHuman(report: GitHubPolicyReport): string {
   const merge = report.plannedActions?.filter((action) => action.id === "repo_merge_settings" && action.status === "planned").length
     ? "planned"
     : report.checks.find((check) => check.id === "repo_merge_settings")?.status ?? "unknown";
-  const branch = report.checks.find((check) => check.id === "branch_protection")?.details ?? "unknown";
+  const protection = report.checks.find((check) => check.id === "branch_protection");
+  const branch = protection?.details ?? "unknown";
+  const proposedChanges = protection?.changes?.length ? protection.changes.join(", ") : "none";
   const secret = report.checks.find((check) => check.id === "claude_secret")?.status ?? "unknown";
   const dependency = report.checks.find((check) => check.id === "dependency_review")?.details ?? "unknown";
   const fileLines = report.checks.find((check) => check.id === "file_line_limit")?.details ?? "unknown";
@@ -127,6 +129,7 @@ function renderGitHubHuman(report: GitHubPolicyReport): string {
 repo: ${report.repo}
 merge settings: ${merge}
 branch protection: ${branch}
+proposed protection changes: ${proposedChanges}
 claude secret: ${secret}
 dependency review: ${dependency}
 file line limit: ${fileLines}
