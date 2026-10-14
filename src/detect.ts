@@ -67,7 +67,9 @@ async function detectPackageManager(
 ): Promise<{ name: PackageManager; source: string; version?: string; versionError?: string }> {
   const packageManagerField = packageJson?.packageManager;
   if (typeof packageManagerField === "string") {
-    const [name = "", version = ""] = packageManagerField.split("@");
+    const separator = packageManagerField.indexOf("@");
+    const name = separator === -1 ? packageManagerField : packageManagerField.slice(0, separator);
+    const version = separator === -1 ? "" : packageManagerField.slice(separator + 1);
     if (isPackageManager(name)) {
       if (name !== "pnpm") return { name, source: "package.json#packageManager" };
       if (isExactVersion(version)) {

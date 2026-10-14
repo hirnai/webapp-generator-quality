@@ -48,7 +48,7 @@ describe("detectRepo", () => {
     });
   });
 
-  test.each(["pnpm", "pnpm@latest", "pnpm@10.x"])("reports unsupported pnpm metadata: %s", async (packageManager) => {
+  test.each(["pnpm", "pnpm@latest", "pnpm@10.x", "pnpm@10.0.0@invalid"])("reports unsupported pnpm metadata: %s", async (packageManager) => {
     await withTempRepo(async (repoPath) => {
       await writeJson(join(repoPath, "package.json"), { packageManager });
 
