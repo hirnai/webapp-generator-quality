@@ -157,6 +157,77 @@ describe("github policy", () => {
     );
   });
 
+  test("preserves app-bound required checks in the merged protection payload", async () => {
+    const stronger = {
+      required_pull_request_reviews: { required_approving_review_count: 3 },
+      required_status_checks: { strict: false, contexts: [], checks: [{ context: "security-scan", app_id: 123 }] },
+      enforce_admins: { enabled: true },
+      restrictions: { users: ["benmarten"] },
+      required_conversation_resolution: { enabled: false },
+      allow_force_pushes: { enabled: false },
+      allow_deletions: { enabled: false },
+    };
+    const { runner, calls } = fakeRunner({ branchProtection: json(stronger) });
+
+    const planned = await planGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const check = planned.checks.find((policyCheck) => policyCheck.id === "branch_protection");
+
+    expect(check?.changes).toEqual(["add required status checks", "add conversation resolution"]);
+    expect(check?.proposed).toEqual({
+      required_status_checks: {
+        strict: false,
+        contexts: ["check"],
+        checks: [{ context: "security-scan", app_id: 123 }, { context: "check", app_id: null }],
+      },
+      enforce_admins: true,
+      required_pull_request_reviews: { required_approving_review_count: 3 },
+      restrictions: { users: ["benmarten"] },
+      required_conversation_resolution: true,
+      allow_force_pushes: false,
+      allow_deletions: false,
+    });
+    expect(check?.details).toContain(
+      "preserves 3 required reviews, admin enforcement, push restrictions, existing required checks (security-scan)",
+    );
+    expect(calls.some((call) => call.args.includes("PUT"))).toBe(false);
+
+    const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const payload = JSON.parse(calls.find((call) => call.args.includes("PUT"))!.stdin!);
+
+    expect(payload).toEqual(check!.proposed);
+    expect(payload.required_status_checks.checks).toEqual([
+      { context: "security-scan", app_id: 123 },
+      { context: "check", app_id: null },
+    ]);
+    expect(payload.enforce_admins).toBe(true);
+    expect(payload.restrictions).toEqual({ users: ["benmarten"] });
+    expect(payload.required_pull_request_reviews.required_approving_review_count).toBe(3);
+    expect(payload.required_conversation_resolution).toBe(true);
+    expect(report.appliedActions).toContainEqual(
+      expect.objectContaining({ id: "branch_protection", status: "applied" }),
+    );
+  });
+
+  test("preserves an app-bound check for the required context without re-adding it", async () => {
+    const stronger = {
+      required_pull_request_reviews: { required_approving_review_count: 2 },
+      required_status_checks: { strict: true, contexts: [], checks: [{ context: "check", app_id: 456 }] },
+      enforce_admins: { enabled: true },
+      required_conversation_resolution: { enabled: false },
+      allow_force_pushes: { enabled: false },
+      allow_deletions: { enabled: false },
+    };
+    const { runner, calls } = fakeRunner({ branchProtection: json(stronger) });
+
+    const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const payload = JSON.parse(calls.find((call) => call.args.includes("PUT"))!.stdin!);
+
+    expect(payload.required_status_checks.checks).toEqual([{ context: "check", app_id: 456 }]);
+    expect(payload.required_status_checks.contexts).toEqual([]);
+    expect(payload.required_conversation_resolution).toBe(true);
+    expect(calls.some((call) => call.args.includes("POST"))).toBe(false);
+  });
+
   test("skips branch protection mutation when a stronger policy already meets the minimum", async () => {
     const stronger = {
       required_pull_request_reviews: { required_approving_review_count: 2 },

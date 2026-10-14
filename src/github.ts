@@ -59,8 +59,10 @@ type BranchProtection = {
   restrictions?: unknown;
 };
 
+type RequiredStatusCheck = { context?: string; app_id?: number | null };
+
 type ProposedBranchProtection = {
-  required_status_checks: { strict: boolean; contexts: string[] };
+  required_status_checks: { strict: boolean; contexts: string[]; checks?: RequiredStatusCheck[] };
   enforce_admins: boolean;
   required_pull_request_reviews: Record<string, unknown> | null;
   restrictions: unknown;
@@ -567,6 +569,7 @@ function mergeBranchProtection(protection: BranchProtection | null): ProposedBra
     required_status_checks: {
       strict: protection.required_status_checks?.strict ?? true,
       contexts: [...contexts, ...missingContexts],
+      ...(checks.length ? { checks: [...checks, ...missingContexts.map((context) => ({ context, app_id: null }))] } : {}),
     },
     enforce_admins: isEnabled(protection.enforce_admins),
     required_pull_request_reviews: reviews
@@ -618,7 +621,7 @@ function summarizeBranchProtection(protection: BranchProtection | null): ReturnT
   const checks = protection?.required_status_checks?.checks?.map((check) => check.context).filter(Boolean) ?? [];
   return {
     requirePullRequests: Boolean(protection?.required_pull_request_reviews),
-    requireStatusCheck: contexts.includes("check") || checks.includes("check"),
+    requireStatusCheck: contexts.includes(FILE_LINES_CHECK) || checks.includes(FILE_LINES_CHECK),
     requireConversationResolution: protection?.required_conversation_resolution?.enabled === true,
     blockForcePushes: protection?.allow_force_pushes?.enabled === false,
     blockBranchDeletion: protection?.allow_deletions?.enabled === false,
