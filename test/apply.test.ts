@@ -260,7 +260,7 @@ describe("applyRepo", () => {
         "jobs:",
         "  claude:",
         "    permissions:",
-        "      actions: write",
+        "      actions: none",
         "    steps:",
         "      - uses: anthropics/claude-code-action@v1",
         "",
