@@ -19,6 +19,8 @@ export type ScriptName =
 export interface DetectedStack {
   packageManager: PackageManager;
   packageManagerSource: string;
+  packageManagerVersion?: string;
+  packageManagerVersionError?: string;
   defaultBranch: string;
   scripts: ScriptName[];
   hasPackageJson: boolean;

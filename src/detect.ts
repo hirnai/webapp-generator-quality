@@ -25,6 +25,8 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
   return {
     packageManager: packageManager.name,
     packageManagerSource: packageManager.source,
+    ...(packageManager.version ? { packageManagerVersion: packageManager.version } : {}),
+    ...(packageManager.versionError ? { packageManagerVersionError: packageManager.versionError } : {}),
     defaultBranch: detectDefaultBranch(repoPath),
     scripts,
     hasPackageJson: packageJson !== null,
@@ -62,12 +64,22 @@ function parsePackageJson(text: string | null): Record<string, unknown> | null {
 async function detectPackageManager(
   repoPath: string,
   packageJson: Record<string, unknown> | null,
-): Promise<{ name: PackageManager; source: string }> {
+): Promise<{ name: PackageManager; source: string; version?: string; versionError?: string }> {
   const packageManagerField = packageJson?.packageManager;
   if (typeof packageManagerField === "string") {
-    const [name = ""] = packageManagerField.split("@");
+    const separator = packageManagerField.indexOf("@");
+    const name = separator === -1 ? packageManagerField : packageManagerField.slice(0, separator);
+    const version = separator === -1 ? "" : packageManagerField.slice(separator + 1);
     if (isPackageManager(name)) {
-      return { name, source: "package.json#packageManager" };
+      if (name !== "pnpm") return { name, source: "package.json#packageManager" };
+      if (isExactVersion(version)) {
+        return { name, source: "package.json#packageManager", version };
+      }
+      return {
+        name,
+        source: "package.json#packageManager",
+        versionError: `package.json#packageManager must pin pnpm to an exact version (for example, pnpm@10.0.0); received ${JSON.stringify(packageManagerField)}.`,
+      };
     }
   }
 
@@ -82,11 +94,17 @@ async function detectPackageManager(
 
   for (const [lockfile, name] of lockfiles) {
     if (await exists(join(repoPath, lockfile))) {
-      return { name, source: lockfile };
+      return name === "pnpm"
+        ? { name, source: lockfile, version: "10" }
+        : { name, source: lockfile };
     }
   }
 
   return { name: packageJson ? "npm" : "unknown", source: packageJson ? "package.json" : "none" };
+}
+
+function isExactVersion(value: string): boolean {
+  return /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(value);
 }
 
 function isPackageManager(value: string): value is PackageManager {

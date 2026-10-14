@@ -40,6 +40,31 @@ describe("templates", () => {
     expect(ci).toContain("run: npm run test");
   });
 
+  test.each([
+    ["package.json#packageManager", "10.0.0"],
+    ["pnpm-lock.yaml", "10"],
+  ])("renders an explicit pnpm version detected from %s", (source, version) => {
+    const ci = renderCiWorkflow({
+      ...baseDetected,
+      packageManager: "pnpm",
+      packageManagerSource: source,
+      packageManagerVersion: version,
+    });
+
+    expect(ci).toContain("uses: pnpm/action-setup@v4");
+    expect(ci).toContain(`          version: ${version}`);
+    expect(ci).toContain("run: pnpm install --frozen-lockfile");
+  });
+
+  test("rejects pnpm workflows with unsupported version metadata", () => {
+    expect(() => renderCiWorkflow({
+      ...baseDetected,
+      packageManager: "pnpm",
+      packageManagerSource: "package.json#packageManager",
+      packageManagerVersionError: "packageManager must use an exact version.",
+    })).toThrow("Cannot render pnpm CI");
+  });
+
   test("renders dependabot ecosystems for npm, actions, and docker", () => {
     const dependabot = renderDependabot(baseDetected);
 

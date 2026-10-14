@@ -19,6 +19,21 @@ const DRIFTED_CLAUDE_WORKFLOW = [
 ].join("\n");
 
 describe("planRepo", () => {
+  test("reports invalid pnpm metadata without planning a broken CI workflow", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), { packageManager: "pnpm@latest" });
+
+      const report = await planRepo(repoPath, { profile: "minimal", includeContent: true });
+      const ciChange = report.plannedFileChanges.find((change) => change.path === ".github/workflows/ci.yml");
+      const packageManagerCheck = report.checks.find((check) => check.id === "package_manager");
+
+      expect(ciChange).toMatchObject({ action: "manual", status: "skipped" });
+      expect(ciChange?.content).toBeUndefined();
+      expect(packageManagerCheck).toMatchObject({ status: "warning" });
+      expect(packageManagerCheck?.details).toContain("must pin pnpm to an exact version");
+    });
+  });
+
   test("does not expose previousContent by default", async () => {
     await withTempRepo(async (repoPath) => {
       await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
