@@ -24,6 +24,14 @@ Apply creates missing files and preserves existing custom files. Managed workflo
 with supported repairs, including the file line limit, can be updated; repeated
 applies are idempotent.
 
+For pnpm repositories, generated CI passes an explicit version to
+`pnpm/action-setup`. An exact `packageManager` value such as `pnpm@10.0.0` is
+used as-is. If pnpm is detected only from `pnpm-lock.yaml`, the generator uses
+pnpm 10 as its documented compatibility baseline; projects requiring another
+release should add an exact `packageManager` value. Malformed values and ranges
+are reported as a prerequisite and CI generation is skipped rather than emitting
+a workflow that cannot install pnpm.
+
 ## Optional CD
 
 Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku after the generated `CI` workflow passes on the repository default branch.

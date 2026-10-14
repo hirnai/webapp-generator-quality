@@ -2,8 +2,11 @@ import { managedFileLinesSteps } from "./code-quality-workflow";
 import type { DetectedStack, PackageManager, ScriptName } from "./types";
 
 export function renderCiWorkflow(detected: DetectedStack): string {
+  if (detected.packageManagerVersionError) {
+    throw new Error(`Cannot render pnpm CI: ${detected.packageManagerVersionError}`);
+  }
   const install = installCommand(detected.packageManager);
-  const setup = setupSteps(detected.packageManager);
+  const setup = setupSteps(detected);
   const scriptSteps = detected.scripts.map((script) => renderScriptStep(script, detected.packageManager));
   const fallback = scriptSteps.length
     ? ""
@@ -254,7 +257,8 @@ trim_trailing_whitespace = false
 `;
 }
 
-function setupSteps(packageManager: PackageManager): string {
+function setupSteps(detected: DetectedStack): string {
+  const { packageManager } = detected;
   if (packageManager === "bun" || packageManager === "unknown") {
     return `      - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -262,8 +266,13 @@ function setupSteps(packageManager: PackageManager): string {
   }
 
   if (packageManager === "pnpm") {
+    if (!detected.packageManagerVersion) {
+      throw new Error("Cannot render pnpm CI without a pnpm version. Pin packageManager in package.json or add pnpm-lock.yaml.");
+    }
     return `      - name: Setup pnpm
         uses: pnpm/action-setup@v4
+        with:
+          version: ${detected.packageManagerVersion}
       - name: Setup Node
         uses: actions/setup-node@v4
         with:

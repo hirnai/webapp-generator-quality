@@ -221,10 +221,12 @@ async function checksForFiles(
   checks.push({
     id: "package_manager",
     title: "Package manager detection",
-    status: detected.packageManager === "unknown" ? "warning" : "pass",
+    status: detected.packageManager === "unknown" || detected.packageManagerVersionError ? "warning" : "pass",
     details:
       detected.packageManager === "unknown"
         ? "No package.json or supported lockfile was detected."
+        : detected.packageManagerVersionError
+        ? detected.packageManagerVersionError
         : `Detected ${detected.packageManager} from ${detected.packageManagerSource}.`,
   });
 
@@ -293,6 +295,15 @@ async function planFileChanges(
     const filePath = repoFile(repoPath, file.path);
     const existingContent = await readText(filePath);
     const fileExists = existingContent !== null;
+    if (file.path === ".github/workflows/ci.yml" && detected.packageManagerVersionError) {
+      changes.push({
+        path: file.path,
+        action: "manual",
+        status: "skipped",
+        details: `${detected.packageManagerVersionError} CI generation was skipped to avoid creating a workflow that cannot install pnpm.`,
+      });
+      continue;
+    }
     if (fileExists) {
       const drift = file.drift ? file.drift(existingContent) : null;
       if (drift) {

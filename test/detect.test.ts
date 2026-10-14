@@ -27,9 +27,36 @@ describe("detectRepo", () => {
 
       expect(detected.packageManager).toBe("pnpm");
       expect(detected.packageManagerSource).toBe("package.json#packageManager");
+      expect(detected.packageManagerVersion).toBe("10.0.0");
       expect(detected.defaultBranch).toBe("main");
       expect(detected.scripts).toEqual(["check", "lint", "typecheck", "build"]);
       expect(detected.frameworks).toEqual(["nuxt"]);
+    });
+  });
+
+  test("assigns the documented pnpm version to lockfile-only detection", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), {});
+      await writeFile(join(repoPath, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n", "utf8");
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.packageManager).toBe("pnpm");
+      expect(detected.packageManagerSource).toBe("pnpm-lock.yaml");
+      expect(detected.packageManagerVersion).toBe("10");
+      expect(detected.packageManagerVersionError).toBeUndefined();
+    });
+  });
+
+  test.each(["pnpm", "pnpm@latest", "pnpm@10.x"])("reports unsupported pnpm metadata: %s", async (packageManager) => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), { packageManager });
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.packageManager).toBe("pnpm");
+      expect(detected.packageManagerVersion).toBeUndefined();
+      expect(detected.packageManagerVersionError).toContain("must pin pnpm to an exact version");
     });
   });
 
