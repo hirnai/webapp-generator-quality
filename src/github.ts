@@ -46,11 +46,29 @@ type RepoSettings = {
 };
 
 type BranchProtection = {
-  required_pull_request_reviews?: unknown;
-  required_status_checks?: { contexts?: string[]; checks?: Array<{ context?: string; app_id?: number | null }> };
-  required_conversation_resolution?: { enabled?: boolean };
-  allow_force_pushes?: { enabled?: boolean };
-  allow_deletions?: { enabled?: boolean };
+  required_pull_request_reviews?: Record<string, unknown> | null;
+  required_status_checks?: {
+    strict?: boolean;
+    contexts?: string[];
+    checks?: Array<{ context?: string; app_id?: number | null }>;
+  } | null;
+  enforce_admins?: boolean | { enabled?: boolean } | null;
+  required_conversation_resolution?: { enabled?: boolean } | null;
+  allow_force_pushes?: { enabled?: boolean } | null;
+  allow_deletions?: { enabled?: boolean } | null;
+  restrictions?: unknown;
+};
+
+type RequiredStatusCheck = { context?: string; app_id?: number | null };
+
+type ProposedBranchProtection = {
+  required_status_checks: { strict: boolean; contexts: string[]; checks?: RequiredStatusCheck[] };
+  enforce_admins: boolean;
+  required_pull_request_reviews: Record<string, unknown> | null;
+  restrictions: unknown;
+  required_conversation_resolution: boolean;
+  allow_force_pushes: boolean;
+  allow_deletions: boolean;
 };
 
 const STANDARD_REPO_SETTINGS = {
@@ -201,13 +219,15 @@ class GitHubPolicyClient {
           appliedActions.push({ ...action, status: "blocked" });
           continue;
         }
+        const check = planned.checks.find((policyCheck) => policyCheck.id === "branch_protection");
+        const payload = (check?.proposed as ProposedBranchProtection | undefined) ?? desiredBranchProtectionPayload();
         const result = await this.ghApi(
           ["--method", "PUT", `repos/${repo}/branches/${encodeURIComponent(branch)}/protection`, "--input", "-"],
-          { stdin: JSON.stringify(desiredBranchProtectionPayload()) },
+          { stdin: JSON.stringify(payload) },
           false,
         );
         if (result.exitCode === 0) {
-          appliedActions.push({ ...action, status: "applied", details: "Branch protection updated." });
+          appliedActions.push({ ...action, status: "applied", details: "Branch protection updated with the effective proposed payload." });
         } else if (isBranchProtectionUnsupported(result.stderr) || isHttpStatus(result.stderr, 403)) {
           appliedActions.push({ ...action, status: "blocked", details: branchProtectionBlockedDetails(result.stderr) });
         } else {
@@ -481,6 +501,9 @@ function branchProtectionCheck(
   const actual = summarizeBranchProtection(protection);
   const desired = desiredBranchProtectionSummary();
   const missing = Object.entries(desired).filter(([key, value]) => actual[key as keyof typeof desired] !== value);
+  const proposed = mergeBranchProtection(protection);
+  const changes = missing.map(([key]) => `add ${protectionRequirementLabel(key)}`);
+  const preserved = preservedStrongerSettings(protection);
 
   return {
     id: "branch_protection",
@@ -488,12 +511,79 @@ function branchProtectionCheck(
     status: missing.length ? (protection ? "partial" : "missing") : "pass",
     severity: "high",
     details: missing.length
-      ? "Default branch protection does not match standard policy."
+      ? `Default branch protection does not match standard policy. ${proposedProtectionDetails(changes, preserved)}`
       : "Default branch protection matches standard policy.",
     desired,
     actual,
+    proposed,
+    changes,
     fixAvailable: missing.length > 0,
   };
+}
+
+function proposedProtectionDetails(changes: string[], preserved: string[]): string {
+  const parts = [];
+  if (changes.length) parts.push(`Adds ${changes.join(", ")}`);
+  if (preserved.length) parts.push(`preserves ${preserved.join(", ")}`);
+  return parts.length ? `${parts.join("; ")}.` : "No change needed.";
+}
+
+function protectionRequirementLabel(key: string): string {
+  if (key === "requirePullRequests") return "required pull request reviews";
+  if (key === "requireStatusCheck") return "required status checks";
+  if (key === "requireConversationResolution") return "conversation resolution";
+  if (key === "blockForcePushes") return "force push block";
+  if (key === "blockBranchDeletion") return "branch deletion block";
+  return key;
+}
+
+function preservedStrongerSettings(protection: BranchProtection | null): string[] {
+  if (!protection) return [];
+  const preserved: string[] = [];
+  const reviews = protection.required_pull_request_reviews;
+  const reviewCount = typeof reviews?.required_approving_review_count === "number" ? reviews.required_approving_review_count : 1;
+  if (reviewCount > 1) preserved.push(`${reviewCount} required reviews`);
+  if (isEnabled(protection.enforce_admins)) preserved.push("admin enforcement");
+  if (protection.restrictions) preserved.push("push restrictions");
+  const existingChecks = [
+    ...(protection.required_status_checks?.contexts ?? []),
+    ...(protection.required_status_checks?.checks?.map((check) => check.context) ?? []),
+  ].filter((context) => context && context !== FILE_LINES_CHECK);
+  if (existingChecks.length) preserved.push(`existing required checks (${existingChecks.join(", ")})`);
+  return preserved;
+}
+
+/** Merge the minimum requirements into the existing protection without weakening stronger settings. */
+function mergeBranchProtection(protection: BranchProtection | null): ProposedBranchProtection {
+  if (!protection) return desiredBranchProtectionPayload();
+
+  const contexts = protection.required_status_checks?.contexts ?? [];
+  const checks = protection.required_status_checks?.checks ?? [];
+  const missingContexts = [FILE_LINES_CHECK].filter(
+    (context) => !contexts.includes(context) && !checks.some((check) => check.context === context),
+  );
+  const reviews = protection.required_pull_request_reviews;
+  const reviewCount = typeof reviews?.required_approving_review_count === "number" ? reviews.required_approving_review_count : 1;
+
+  return {
+    required_status_checks: {
+      strict: protection.required_status_checks?.strict ?? true,
+      contexts: [...contexts, ...missingContexts],
+      ...(checks.length ? { checks: [...checks, ...missingContexts.map((context) => ({ context, app_id: null }))] } : {}),
+    },
+    enforce_admins: isEnabled(protection.enforce_admins),
+    required_pull_request_reviews: reviews
+      ? { ...reviews, required_approving_review_count: Math.max(1, reviewCount) }
+      : { required_approving_review_count: 1 },
+    restrictions: protection.restrictions ?? null,
+    required_conversation_resolution: true,
+    allow_force_pushes: false,
+    allow_deletions: false,
+  };
+}
+
+function isEnabled(value: boolean | { enabled?: boolean } | null | undefined): boolean {
+  return typeof value === "boolean" ? value : value?.enabled === true;
 }
 
 function fileLineLimitCheck(protection: BranchProtection | null, blocked: boolean): GitHubPolicyCheck {
@@ -531,7 +621,7 @@ function summarizeBranchProtection(protection: BranchProtection | null): ReturnT
   const checks = protection?.required_status_checks?.checks?.map((check) => check.context).filter(Boolean) ?? [];
   return {
     requirePullRequests: Boolean(protection?.required_pull_request_reviews),
-    requireStatusCheck: contexts.includes("check") || checks.includes("check"),
+    requireStatusCheck: contexts.includes(FILE_LINES_CHECK) || checks.includes(FILE_LINES_CHECK),
     requireConversationResolution: protection?.required_conversation_resolution?.enabled === true,
     blockForcePushes: protection?.allow_force_pushes?.enabled === false,
     blockBranchDeletion: protection?.allow_deletions?.enabled === false,
