@@ -301,7 +301,7 @@ function setupSteps(detected: DetectedStack): string {
         with:
           version: ${detected.packageManagerVersion}
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -310,7 +310,7 @@ function setupSteps(detected: DetectedStack): string {
 
   if (packageManager === "yarn") {
     return `      - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: yarn
@@ -318,7 +318,7 @@ function setupSteps(detected: DetectedStack): string {
   }
 
   return `      - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm

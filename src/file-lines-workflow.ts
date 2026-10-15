@@ -13,7 +13,7 @@ export function renderFileLinesSteps(): string {
   ].join("\n").split("\n").map((line) => line ? `          ${line}` : "").join("\n");
 
   return `      - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Enforce 1,000 lines per source file

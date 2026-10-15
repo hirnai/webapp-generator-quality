@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v7
       # BEGIN managed source file limit
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Enforce 1,000 lines per source file
