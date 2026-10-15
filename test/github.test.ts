@@ -8,6 +8,7 @@ import {
 } from "../src/github";
 import { renderCiWorkflow } from "../src/templates";
 import { detectRepo } from "../src/detect";
+import { PartialApplyError } from "../src/errors";
 
 type Call = { command: string; args: string[]; stdin?: string };
 
@@ -23,6 +24,31 @@ const baseRepo = {
 };
 
 describe("github policy", () => {
+  test.each([1, 2, 3])("reports completed and unattempted actions when GitHub mutation %s fails", async (failureAt) => {
+    const { runner } = fakeRunner({ mutationFailureAt: failureAt });
+
+    try {
+      await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
+      throw new Error("expected apply to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PartialApplyError);
+      const report = (error as PartialApplyError).report;
+      if (!("appliedActions" in report)) throw error;
+      const attempted = report.appliedActions!.filter((action) =>
+        action.status === "applied" || action.status === "failed" || action.status === "unattempted"
+      );
+      expect(attempted.filter((action) => action.status === "applied")).toHaveLength(failureAt - 1);
+      expect(attempted.filter((action) => action.status === "failed")).toHaveLength(1);
+      const failedIndex = report.appliedActions!.findIndex((action) => action.status === "failed");
+      const plannedById = new Map(report.plannedActions!.map((action) => [action.id, action]));
+      for (const action of report.appliedActions!.slice(failedIndex + 1)) {
+        const plannedAction = plannedById.get(action.id)!;
+        expect(action.status).toBe(plannedAction.status === "planned" ? "unattempted" : plannedAction.status);
+      }
+      expect(report.applyError?.retry).toContain("Inspect GitHub before retrying");
+    }
+  });
+
   test("required checks match the generated CI and file-line jobs", async () => {
     const { runner, calls } = fakeRunner();
     await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
@@ -503,6 +529,7 @@ function fakeRunner(options: {
   variableResult?: CommandResult;
   branchProtection?: CommandResult;
   deleteContextResult?: CommandResult;
+  mutationFailureAt?: number;
 } = {}): { runner: (command: string, args: string[], commandOptions?: { stdin?: string }) => Promise<CommandResult>; calls: Call[] } {
   const calls: Call[] = [];
   const repo = options.repo ?? baseRepo;
@@ -517,6 +544,7 @@ function fakeRunner(options: {
       allow_force_pushes: { enabled: true },
       allow_deletions: { enabled: true },
     });
+  let mutationCount = 0;
 
   return {
     calls,
@@ -526,6 +554,11 @@ function fakeRunner(options: {
       if (command !== "gh") return { stdout: "", stderr: "missing", exitCode: 1 };
       if (args[0] === "--version") return { stdout: "gh version 2.0.0\n", stderr: "", exitCode: 0 };
       if (args[0] === "auth" && args[1] === "status") return { stdout: "", stderr: "", exitCode: 0 };
+      const mutating = (args[0] === "api" && args.includes("--method") && args.some((arg) => ["PATCH", "POST", "PUT", "DELETE"].includes(arg)))
+        || ((args[0] === "secret" || args[0] === "variable") && args[1] === "set");
+      if (mutating && ++mutationCount === options.mutationFailureAt) {
+        return { stdout: "", stderr: "HTTP 500: injected mutation failure", exitCode: 1 };
+      }
       if (args.join(" ") === "api repos/owner/repo") return json(repo);
       if (args.join(" ") === "secret list --repo owner/repo --json name") return json(secrets);
       if (args.join(" ") === "variable list --repo owner/repo --json name,value") return options.variableResult ?? json(variables);

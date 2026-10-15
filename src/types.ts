@@ -1,7 +1,7 @@
 export type Profile = "minimal" | "standard" | "secure";
 export type DeployTarget = "dokku";
 export type CheckStatus = "pass" | "missing" | "warning" | "manual";
-export type ChangeStatus = "planned" | "applied" | "skipped" | "unchanged";
+export type ChangeStatus = "planned" | "applied" | "skipped" | "unchanged" | "failed" | "unattempted";
 export type GitHubPolicyStatus = "pass" | "missing" | "partial" | "warning" | "blocked" | "manual";
 export type GitHubPolicySeverity = "info" | "low" | "medium" | "high";
 export type DependencyReviewCapability = "supported" | "unsupported" | "unknown";
@@ -62,6 +62,13 @@ export interface QualityReport {
   plannedFileChanges: FileChange[];
   appliedFileChanges: FileChange[];
   manualActionsNeeded: ManualAction[];
+  applyError?: ApplyError;
+}
+
+export interface ApplyError {
+  message: string;
+  action: string;
+  retry: string;
 }
 
 export interface PlanOptions {
@@ -93,7 +100,7 @@ export interface GitHubPolicyCheck {
 export interface GitHubPolicyAction {
   id: string;
   action: string;
-  status: "planned" | "skipped" | "blocked" | "applied";
+  status: "planned" | "skipped" | "blocked" | "applied" | "failed" | "unattempted";
   details: string;
 }
 
@@ -110,4 +117,5 @@ export interface GitHubPolicyReport {
   checks: GitHubPolicyCheck[];
   plannedActions?: GitHubPolicyAction[];
   appliedActions?: GitHubPolicyAction[];
+  applyError?: ApplyError;
 }

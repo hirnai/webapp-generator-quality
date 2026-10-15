@@ -4,12 +4,15 @@ import { applyRepo } from "./apply";
 import { applyGitHubPolicy, inspectGitHubPolicy, planGitHubPolicy } from "./github";
 import { inspectRepoWithOptions, planRepo } from "./plan";
 import type { DeployTarget, GitHubPolicyReport, Profile } from "./types";
+import { PartialApplyError } from "./errors";
 
 type Command = "inspect" | "plan" | "apply";
 type Namespace = "quality" | "github";
+let jsonOutputRequested = false;
 
 async function main(argv: string[]): Promise<void> {
   const args = parseArgs(argv);
+  jsonOutputRequested = args.json;
   if (args.help) {
     printHelp();
     return;
@@ -164,6 +167,15 @@ Deploy targets:
 }
 
 main(process.argv.slice(2)).catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  if (error instanceof PartialApplyError) {
+    if (jsonOutputRequested) {
+      process.stdout.write(`${JSON.stringify(error.report, null, 2)}\n`);
+    } else {
+      const applyError = error.report.applyError;
+      process.stderr.write(`${error.message}\n${applyError?.retry ?? "Inspect the target before retrying."}\n`);
+    }
+  } else {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  }
   process.exitCode = 1;
 });
