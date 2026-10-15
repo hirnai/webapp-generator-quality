@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { exists, readText } from "./fs";
@@ -62,7 +63,12 @@ function isGitRoot(repoPath: string): boolean {
     cwd: repoPath,
     encoding: "utf8",
   });
-  return result.status === 0 && resolve(result.stdout.trim()) === resolve(repoPath);
+  if (result.status !== 0) return false;
+  try {
+    return realpathSync(resolve(result.stdout.trim())) === realpathSync(resolve(repoPath));
+  } catch {
+    return false;
+  }
 }
 
 function hasOriginRemote(repoPath: string): boolean {

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -105,6 +105,18 @@ describe("detectRepo", () => {
       spawnSync("git", ["init", "-b", "trunk"], { cwd: repoPath });
 
       const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("trunk");
+    });
+  });
+
+  test("recognizes the repository root when accessed through a symlink", async () => {
+    await withTempRepo(async (repoPath) => {
+      spawnSync("git", ["init", "-b", "trunk"], { cwd: repoPath });
+      const linkedRepoPath = join(repoPath, "linked-root");
+      await symlink(".", linkedRepoPath, "dir");
+
+      const detected = await detectRepo(linkedRepoPath);
 
       expect(detected.defaultBranch).toBe("trunk");
     });
