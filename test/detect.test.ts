@@ -163,6 +163,31 @@ describe("detectRepo", () => {
     });
   });
 
+  test("uses the cached remote default when origin is temporarily unavailable", async () => {
+    await withTempRepo(async (repoPath) => {
+      await initRepoWithRemoteDefault(repoPath, "main");
+      spawnSync("git", ["remote", "set-url", "origin", join(repoPath, ".unavailable")], { cwd: repoPath });
+      spawnSync("git", ["checkout", "-b", "feature/review"], { cwd: repoPath });
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("main");
+    });
+  });
+
+  test("continues local detection when origin does not advertise HEAD", async () => {
+    await withTempRepo(async (repoPath) => {
+      const remotePath = join(repoPath, ".empty-remote");
+      spawnSync("git", ["init", "--bare", remotePath]);
+      spawnSync("git", ["init", "-b", "trunk"], { cwd: repoPath });
+      spawnSync("git", ["remote", "add", "origin", remotePath], { cwd: repoPath });
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("trunk");
+    });
+  });
+
   test("resolves the remote default branch even when HEAD is detached", async () => {
     await withTempRepo(async (repoPath) => {
       await initRepoWithRemoteDefault(repoPath, "main");

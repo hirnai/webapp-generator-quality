@@ -14,6 +14,8 @@ const SCRIPT_NAMES: ScriptName[] = [
   "test:e2e",
 ];
 
+const REMOTE_HEAD_TIMEOUT_MS = 5_000;
+
 export async function detectRepo(repoPath: string): Promise<DetectedStack> {
   const packageJsonPath = join(repoPath, "package.json");
   const packageJsonText = await readText(packageJsonPath);
@@ -42,16 +44,15 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
  * currently checked out (e.g. a feature branch or a detached HEAD). Priority:
  *   1. The live `origin` HEAD symref, queried directly from the remote so a missing
  *      or stale local `refs/remotes/origin/HEAD` cannot select the wrong branch.
- *   2. The checked-out branch, as a documented fallback only for repositories with no
- *      configured remote (e.g. a freshly `git init`'d project).
- *   3. "main", if neither is available (e.g. detached HEAD with no remote).
+ *   2. The cached remote HEAD, as an availability fallback when the live remote is
+ *      temporarily unavailable or does not advertise HEAD.
+ *   3. The checked-out branch, then "main", when no remote metadata is available.
  */
 function detectDefaultBranch(repoPath: string): string {
   if (!isGitRoot(repoPath)) return "main";
   if (hasOriginRemote(repoPath)) {
-    const defaultBranch = resolveOriginDefaultBranch(repoPath);
+    const defaultBranch = resolveLiveOriginDefaultBranch(repoPath) ?? resolveCachedOriginDefaultBranch(repoPath);
     if (defaultBranch) return defaultBranch;
-    throw new Error("Unable to resolve the current default branch from origin HEAD.");
   }
   return resolveCurrentBranch(repoPath) ?? "main";
 }
@@ -68,13 +69,24 @@ function hasOriginRemote(repoPath: string): boolean {
   return spawnSync("git", ["remote", "get-url", "origin"], { cwd: repoPath }).status === 0;
 }
 
-function resolveOriginDefaultBranch(repoPath: string): string | null {
+function resolveLiveOriginDefaultBranch(repoPath: string): string | null {
   const result = spawnSync("git", ["ls-remote", "--symref", "origin", "HEAD"], {
+    cwd: repoPath,
+    encoding: "utf8",
+    timeout: REMOTE_HEAD_TIMEOUT_MS,
+  });
+  if (result.status !== 0) return null;
+  const [, branch] = result.stdout.match(/^ref: refs\/heads\/(.+)\tHEAD$/m) ?? [];
+  return branch || null;
+}
+
+function resolveCachedOriginDefaultBranch(repoPath: string): string | null {
+  const result = spawnSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], {
     cwd: repoPath,
     encoding: "utf8",
   });
   if (result.status !== 0) return null;
-  const [, branch] = result.stdout.match(/^ref: refs\/heads\/(.+)\tHEAD$/m) ?? [];
+  const [, branch] = result.stdout.trim().match(/^origin\/(.+)$/) ?? [];
   return branch || null;
 }
 
