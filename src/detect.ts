@@ -1,5 +1,5 @@
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { exists, readText } from "./fs";
 import type { DetectedStack, PackageManager, ScriptName } from "./types";
@@ -40,24 +40,41 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
 /**
  * Resolves the repository's default branch, which may differ from the branch
  * currently checked out (e.g. a feature branch or a detached HEAD). Priority:
- *   1. The local mirror of the remote's HEAD symref (`refs/remotes/origin/HEAD`),
- *      set by `git clone` / `git remote set-head origin -a`. This is authoritative
- *      remote metadata and does not depend on what is currently checked out.
- *   2. The checked-out branch, as a documented fallback for repositories with no
+ *   1. The live `origin` HEAD symref, queried directly from the remote so a missing
+ *      or stale local `refs/remotes/origin/HEAD` cannot select the wrong branch.
+ *   2. The checked-out branch, as a documented fallback only for repositories with no
  *      configured remote (e.g. a freshly `git init`'d project).
  *   3. "main", if neither is available (e.g. detached HEAD with no remote).
  */
 function detectDefaultBranch(repoPath: string): string {
-  return resolveOriginDefaultBranch(repoPath) ?? resolveCurrentBranch(repoPath) ?? "main";
+  if (!isGitRoot(repoPath)) return "main";
+  if (hasOriginRemote(repoPath)) {
+    const defaultBranch = resolveOriginDefaultBranch(repoPath);
+    if (defaultBranch) return defaultBranch;
+    throw new Error("Unable to resolve the current default branch from origin HEAD.");
+  }
+  return resolveCurrentBranch(repoPath) ?? "main";
+}
+
+function isGitRoot(repoPath: string): boolean {
+  const result = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd: repoPath,
+    encoding: "utf8",
+  });
+  return result.status === 0 && resolve(result.stdout.trim()) === resolve(repoPath);
+}
+
+function hasOriginRemote(repoPath: string): boolean {
+  return spawnSync("git", ["remote", "get-url", "origin"], { cwd: repoPath }).status === 0;
 }
 
 function resolveOriginDefaultBranch(repoPath: string): string | null {
-  const result = spawnSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], {
+  const result = spawnSync("git", ["ls-remote", "--symref", "origin", "HEAD"], {
     cwd: repoPath,
     encoding: "utf8",
   });
   if (result.status !== 0) return null;
-  const [, branch] = result.stdout.trim().match(/^origin\/(.+)$/) ?? [];
+  const [, branch] = result.stdout.match(/^ref: refs\/heads\/(.+)\tHEAD$/m) ?? [];
   return branch || null;
 }
 

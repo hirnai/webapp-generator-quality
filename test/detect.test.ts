@@ -132,6 +132,37 @@ describe("detectRepo", () => {
     });
   });
 
+  test("resolves the live remote default when the cached origin HEAD is absent", async () => {
+    await withTempRepo(async (repoPath) => {
+      await initRepoWithRemoteDefault(repoPath, "main");
+      spawnSync("git", ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], { cwd: repoPath });
+      spawnSync("git", ["checkout", "-b", "feature/review"], { cwd: repoPath });
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("main");
+    });
+  });
+
+  test("resolves the live remote default when the cached origin HEAD is stale", async () => {
+    await withTempRepo(async (repoPath) => {
+      const remotePath = await initRepoWithRemoteDefault(repoPath, "main");
+      spawnSync("git", ["checkout", "-b", "trunk"], { cwd: repoPath });
+      spawnSync("git", ["push", "origin", "trunk"], { cwd: repoPath });
+      spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/trunk"], { cwd: remotePath });
+      spawnSync("git", ["checkout", "-b", "feature/review"], { cwd: repoPath });
+      const cachedHead = spawnSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], {
+        cwd: repoPath,
+        encoding: "utf8",
+      }).stdout.trim();
+
+      const detected = await detectRepo(repoPath);
+
+      expect(cachedHead).toBe("origin/main");
+      expect(detected.defaultBranch).toBe("trunk");
+    });
+  });
+
   test("resolves the remote default branch even when HEAD is detached", async () => {
     await withTempRepo(async (repoPath) => {
       await initRepoWithRemoteDefault(repoPath, "main");
@@ -160,7 +191,7 @@ describe("detectRepo", () => {
   });
 });
 
-async function initRepoWithRemoteDefault(repoPath: string, defaultBranch: string): Promise<void> {
+async function initRepoWithRemoteDefault(repoPath: string, defaultBranch: string): Promise<string> {
   // Nested under repoPath so withTempRepo's cleanup removes it too.
   const remotePath = join(repoPath, ".remote");
   await mkdir(remotePath, { recursive: true });
@@ -172,4 +203,5 @@ async function initRepoWithRemoteDefault(repoPath: string, defaultBranch: string
   spawnSync("git", ["remote", "add", "origin", remotePath], { cwd: repoPath });
   spawnSync("git", ["push", "origin", defaultBranch], { cwd: repoPath });
   spawnSync("git", ["remote", "set-head", "origin", defaultBranch], { cwd: repoPath });
+  return remotePath;
 }
