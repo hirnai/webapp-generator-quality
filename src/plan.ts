@@ -400,6 +400,17 @@ function dokkuDeployWorkflowDrift(content: string): string | null {
   const issues: string[] = [];
   if (/^      - CI$/m.test(content)) issues.push("Code Quality workflow trigger");
   if (!/workflow_run:/m.test(content)) issues.push("CI-gated `workflow_run` trigger");
+  if (!/github\.event\.workflow_run\.event\s*==\s*['"]push['"]/m.test(content)) issues.push("push-event check");
+  if (!/github\.event\.workflow_run\.head_repository\.full_name\s*==\s*github\.repository/m.test(content)) {
+    issues.push("same-repository check");
+  }
+  if (!/github\.event\.workflow_run\.head_branch\s*==\s*['"][^'"\n]+['"]/m.test(content)) {
+    issues.push("default-branch check");
+  }
+  if (!/git ls-remote origin ["']refs\/heads\/\$branch["']/m.test(content)
+    || !/if \[ ["']\$candidate_sha["'] != ["']\$current_sha["'] \]; then/m.test(content)) {
+    issues.push("current-head check");
+  }
   if (!/fetch-depth:\s*0/m.test(content)) issues.push("full git history checkout");
   if (!/DOKKU_HOST:/m.test(content)) issues.push("`DOKKU_HOST` configuration");
   if (!/DOKKU_APP:/m.test(content)) issues.push("`DOKKU_APP` configuration");

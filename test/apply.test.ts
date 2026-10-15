@@ -148,6 +148,52 @@ describe("applyRepo", () => {
     });
   });
 
+  test("updates a previously generated Dokku workflow with the automatic deploy safety gates", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "deploy.yml"), [
+        "# Managed by webapp-generator quality. Safe to regenerate.",
+        "name: Deploy",
+        "on:",
+        "  workflow_run:",
+        "    workflows:",
+        "      - Code Quality",
+        "jobs:",
+        "  deploy:",
+        "    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}",
+        "    env:",
+        "      DOKKU_HOST: ${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}",
+        "      DOKKU_APP: ${{ vars.DOKKU_APP || secrets.DOKKU_APP }}",
+        "      DOKKU_USER: ${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}",
+        "    steps:",
+        "      - uses: actions/checkout@v7",
+        "        with:",
+        "          fetch-depth: 0",
+        "      - run: printf '%s\\n' \"${{ secrets.DOKKU_SSH_PRIVATE_KEY }}\"",
+        "      - run: git push --force dokku HEAD:master",
+        "",
+      ].join("\n"), "utf8");
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(join(repoPath, ".github", "workflows", "deploy.yml"), "utf8");
+
+      expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+        path: ".github/workflows/deploy.yml",
+        action: "update",
+        status: "applied",
+      }));
+      expect(deploy).toContain("github.event.workflow_run.event == 'push'");
+      expect(deploy).toContain("github.event.workflow_run.head_repository.full_name == github.repository");
+      expect(deploy).toContain("github.event.workflow_run.head_branch == 'main'");
+      expect(deploy).toContain("git ls-remote origin \"refs/heads/$branch\"");
+    });
+  });
+
   test("preserves existing files", async () => {
     await withTempRepo(async (repoPath) => {
       await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
