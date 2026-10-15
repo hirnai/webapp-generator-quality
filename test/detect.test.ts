@@ -110,6 +110,18 @@ describe("detectRepo", () => {
     });
   });
 
+  test("does not inherit the checked-out branch from a parent repository", async () => {
+    await withTempRepo(async (parentPath) => {
+      spawnSync("git", ["init", "-b", "trunk"], { cwd: parentPath });
+      const repoPath = join(parentPath, "plain-subdirectory");
+      await mkdir(repoPath);
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.defaultBranch).toBe("main");
+    });
+  });
+
   test("prefers the remote's default branch over the checked-out feature branch", async () => {
     await withTempRepo(async (repoPath) => {
       await initRepoWithRemoteDefault(repoPath, "main");
