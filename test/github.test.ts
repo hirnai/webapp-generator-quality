@@ -378,14 +378,15 @@ describe("github policy", () => {
 
     expect(dependencyReview?.status).toBe("blocked");
     expect(dependencyReview?.fixAvailable).toBe(false);
+    expect(report.detected.dependencyReviewCapability).toBe("unknown");
   });
 
-  test("apply sets dependency-review variable when private repo supports security analysis", async () => {
+  test("apply sets dependency-review variable when private repo has enabled code security", async () => {
     const { runner, calls } = fakeRunner({
       repo: {
         ...baseRepo,
         private: true,
-        security_and_analysis: {},
+        security_and_analysis: { code_security: { status: "enabled" } },
       },
       variables: [],
     });
@@ -402,6 +403,54 @@ describe("github policy", () => {
     );
   });
 
+  test.each([
+    ["disabled", { advanced_security: { status: "disabled" }, secret_scanning: { status: "disabled" } }, "unsupported"],
+    ["absent", undefined, "unknown"],
+    ["partially visible", { secret_scanning: { status: "enabled" } }, "unknown"],
+    ["empty", {}, "unknown"],
+    ["malformed", { advanced_security: { status: 42 } }, "unknown"],
+  ] as const)("does not enable dependency review when security settings are %s", async (_label, security_and_analysis, capability) => {
+    const { runner, calls } = fakeRunner({
+      repo: { ...baseRepo, private: true, security_and_analysis }, variables: [],
+    });
+
+    const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
+    const check = report.checks.find((candidate) => candidate.id === "dependency_review");
+
+    expect(report.detected.dependencyReviewCapability).toBe(capability);
+    expect(check).toEqual(expect.objectContaining({ status: "blocked", fixAvailable: false }));
+    expect(check?.actual).toEqual(expect.objectContaining({ capability, securityAndAnalysis: security_and_analysis }));
+    expect(calls.some((call) => call.args[0] === "variable" && call.args[1] === "set")).toBe(false);
+  });
+
+  test.each([
+    ["permission", { stdout: "", stderr: "HTTP 403: Resource not accessible", exitCode: 1 }],
+    ["service", { stdout: "", stderr: "HTTP 503", exitCode: 1 }],
+    ["network", { stdout: "", stderr: "Could not resolve host: api.github.com", exitCode: 1 }],
+    ["malformed", { stdout: "not json", stderr: "", exitCode: 0 }],
+  ] as const)("blocks variable writes after %s inspection failure", async (_label, variableResult) => {
+    const { runner, calls } = fakeRunner({
+      repo: { ...baseRepo, private: true, security_and_analysis: { advanced_security: { status: "enabled" } } },
+      variableResult,
+    });
+    const report = await applyGitHubPolicy("owner/repo", {
+      profile: "standard", deployTarget: "dokku", runner,
+      env: { DOKKU_HOST: "replacement.example", DOKKU_APP: "replacement-app" },
+    });
+
+    expect(calls.some((call) => call.args[0] === "variable" && call.args[1] === "set")).toBe(false);
+    expect(report.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "dependency_review", status: "blocked", fixAvailable: false }),
+      expect.objectContaining({ id: "dokku_host", status: "blocked", fixAvailable: false }),
+      expect.objectContaining({ id: "dokku_app", status: "blocked", fixAvailable: false }),
+    ]));
+    expect(report.plannedActions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "dependency_review", status: "blocked" }),
+      expect.objectContaining({ id: "dokku_host", status: "blocked" }),
+    ]));
+    expect(JSON.stringify(report)).toMatch(/variable inspection|variable list|repository variables/i);
+  });
+
   test("inspects Dokku variables and secrets without reading secret values", async () => {
     const { runner } = fakeRunner({
       variables: [{ name: "DOKKU_HOST", value: "example.test" }],
@@ -414,7 +463,7 @@ describe("github policy", () => {
     expect(report.checks.find((check) => check.id === "dokku_app")?.status).toBe("pass");
     expect(report.checks.find((check) => check.id === "dokku_ssh_private_key")?.status).toBe("pass");
     expect(report.checks.find((check) => check.id === "dokku_user")).toEqual(
-      expect.objectContaining({ status: "pass", actual: { exists: false } }),
+      expect.objectContaining({ status: "pass", actual: expect.objectContaining({ exists: false }) }),
     );
   });
 
@@ -451,6 +500,7 @@ function fakeRunner(options: {
   repo?: Record<string, unknown>;
   secrets?: Array<{ name: string }>;
   variables?: Array<{ name: string; value: string }>;
+  variableResult?: CommandResult;
   branchProtection?: CommandResult;
   deleteContextResult?: CommandResult;
 } = {}): { runner: (command: string, args: string[], commandOptions?: { stdin?: string }) => Promise<CommandResult>; calls: Call[] } {
@@ -478,7 +528,7 @@ function fakeRunner(options: {
       if (args[0] === "auth" && args[1] === "status") return { stdout: "", stderr: "", exitCode: 0 };
       if (args.join(" ") === "api repos/owner/repo") return json(repo);
       if (args.join(" ") === "secret list --repo owner/repo --json name") return json(secrets);
-      if (args.join(" ") === "variable list --repo owner/repo --json name,value") return json(variables);
+      if (args.join(" ") === "variable list --repo owner/repo --json name,value") return options.variableResult ?? json(variables);
       if (args.join(" ") === "api repos/owner/repo/branches/main/protection") return branchProtection;
       if (args.join(" ") === "api --method PATCH repos/owner/repo --field delete_branch_on_merge=true --field allow_squash_merge=true --field allow_merge_commit=false --field allow_rebase_merge=false --field allow_auto_merge=false") return json({});
       if (args.join(" ") === "api --method PUT repos/owner/repo/branches/main/protection --input -") return json({});

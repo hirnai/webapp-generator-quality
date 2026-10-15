@@ -4,6 +4,7 @@ export type CheckStatus = "pass" | "missing" | "warning" | "manual";
 export type ChangeStatus = "planned" | "applied" | "skipped" | "unchanged";
 export type GitHubPolicyStatus = "pass" | "missing" | "partial" | "warning" | "blocked" | "manual";
 export type GitHubPolicySeverity = "info" | "low" | "medium" | "high";
+export type DependencyReviewCapability = "supported" | "unsupported" | "unknown";
 
 export type PackageManager = "bun" | "npm" | "pnpm" | "yarn" | "unknown";
 
@@ -103,7 +104,8 @@ export interface GitHubPolicyReport {
     private?: boolean;
     defaultBranch?: string;
     planSupportsBranchProtection: boolean;
-    securityAndAnalysisAvailable: boolean;
+    dependencyReviewCapability: DependencyReviewCapability;
+    variableInspection: { status: "success" } | { status: "unknown"; error: string };
   };
   checks: GitHubPolicyCheck[];
   plannedActions?: GitHubPolicyAction[];

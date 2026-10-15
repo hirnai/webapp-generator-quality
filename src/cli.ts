@@ -124,6 +124,9 @@ function renderGitHubHuman(report: GitHubPolicyReport): string {
   const secret = report.checks.find((check) => check.id === "claude_secret")?.status ?? "unknown";
   const dependency = report.checks.find((check) => check.id === "dependency_review")?.details ?? "unknown";
   const fileLines = report.checks.find((check) => check.id === "file_line_limit")?.details ?? "unknown";
+  const variableInspection = report.detected.variableInspection.status === "success"
+    ? "success"
+    : `unknown (${report.detected.variableInspection.error})`;
 
   return `github quality ${report.profile}
 repo: ${report.repo}
@@ -132,6 +135,7 @@ branch protection: ${branch}
 proposed protection changes: ${proposedChanges}
 claude secret: ${secret}
 dependency review: ${dependency}
+repository variable inspection: ${variableInspection}
 file line limit: ${fileLines}
 `;
 }

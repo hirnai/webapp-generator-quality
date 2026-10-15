@@ -1,4 +1,5 @@
 import type {
+  DependencyReviewCapability,
   GitHubPolicyAction,
   GitHubPolicyCheck,
   GitHubPolicyReport,
@@ -44,6 +45,10 @@ type RepoSettings = {
   allow_auto_merge?: boolean;
   security_and_analysis?: unknown;
 };
+
+type Inspection<T> =
+  | { status: "success"; value: T }
+  | { status: "unknown"; error: string };
 
 type BranchProtection = {
   required_pull_request_reviews?: Record<string, unknown> | null;
@@ -245,16 +250,14 @@ class GitHubPolicyClient {
     branchProtection: BranchProtection | null;
     branchProtectionBlocked: boolean;
     branchProtectionError?: string;
-    dependencyReviewVariable: boolean;
+    variables: Inspection<Set<string>>;
     secretNames: Set<string>;
-    variableNames: Set<string>;
   }> {
     const repoSettings = parseJson<RepoSettings>((await this.ghApi([`repos/${repo}`])).stdout, "repository settings");
     const secretNames = await this.secretNames(repo);
     const secretExists = secretNames.has(SECRET_NAME);
     const branchProtection = await this.branchProtection(repo, repoSettings.default_branch);
-    const variableNames = await this.variableNames(repo);
-    const dependencyReviewVariable = variableNames.has(DEPENDENCY_REVIEW_VARIABLE);
+    const variables = await this.variableNames(repo);
 
     return {
       repoSettings,
@@ -262,9 +265,8 @@ class GitHubPolicyClient {
       branchProtection: branchProtection.value,
       branchProtectionBlocked: branchProtection.blocked,
       branchProtectionError: branchProtection.error,
-      dependencyReviewVariable,
+      variables,
       secretNames,
-      variableNames,
     };
   }
 
@@ -274,13 +276,25 @@ class GitHubPolicyClient {
     return new Set(secrets.flatMap((secret) => secret.name ? [secret.name] : []));
   }
 
-  private async variableNames(repo: string): Promise<Set<string>> {
+  private async variableNames(repo: string): Promise<Inspection<Set<string>>> {
     const result = await this.runGh(["variable", "list", "--repo", repo, "--json", "name,value"], {}, false);
-    if (result.exitCode !== 0) return new Set();
-    const variables = parseJson<Array<{ name?: string; value?: string }>>(result.stdout, "repository variables");
-    return new Set(variables.flatMap((variable) =>
-      variable.name && (variable.name !== DEPENDENCY_REVIEW_VARIABLE || variable.value === "true") ? [variable.name] : [],
-    ));
+    if (result.exitCode !== 0) {
+      return { status: "unknown", error: commandError("gh variable list", result).message };
+    }
+    try {
+      const variables = parseJson<unknown>(result.stdout, "repository variables");
+      if (!Array.isArray(variables) || variables.some((variable) => !isVariableRecord(variable))) {
+        throw new Error("Repository variables response from GitHub CLI was malformed.");
+      }
+      return {
+        status: "success",
+        value: new Set(variables.flatMap((variable) =>
+          variable.name && (variable.name !== DEPENDENCY_REVIEW_VARIABLE || variable.value === "true") ? [variable.name] : [],
+        )),
+      };
+    } catch (error) {
+      return { status: "unknown", error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   private async branchProtection(
@@ -334,15 +348,12 @@ function buildReport(
     branchProtection: BranchProtection | null;
     branchProtectionBlocked: boolean;
     branchProtectionError?: string;
-    dependencyReviewVariable: boolean;
+    variables: Inspection<Set<string>>;
     secretNames: Set<string>;
-    variableNames: Set<string>;
   },
   deployTarget?: "dokku",
 ): GitHubPolicyReport {
-  const securityAndAnalysisAvailable = state.repoSettings.private
-    ? state.repoSettings.security_and_analysis !== undefined && state.repoSettings.security_and_analysis !== null
-    : true;
+  const dependencyReviewCapability = inspectDependencyReviewCapability(state.repoSettings);
 
   return {
     repo,
@@ -351,32 +362,41 @@ function buildReport(
       private: state.repoSettings.private,
       defaultBranch: state.repoSettings.default_branch,
       planSupportsBranchProtection: !state.branchProtectionBlocked,
-      securityAndAnalysisAvailable,
+      dependencyReviewCapability,
+      variableInspection: inspectionEvidence(state.variables),
     },
     checks: [
       mergeSettingsCheck(state.repoSettings),
       claudeSecretCheck(state.secretExists),
-      dependencyReviewCheck(Boolean(state.repoSettings.private), securityAndAnalysisAvailable, state.dependencyReviewVariable),
+      dependencyReviewCheck(
+        Boolean(state.repoSettings.private),
+        dependencyReviewCapability,
+        state.repoSettings.security_and_analysis,
+        state.variables,
+      ),
       branchProtectionCheck(state.branchProtection, state.branchProtectionBlocked, state.branchProtectionError),
       fileLineLimitCheck(state.branchProtection, state.branchProtectionBlocked),
-      ...(deployTarget === "dokku" ? dokkuChecks(state.variableNames, state.secretNames) : []),
+      ...(deployTarget === "dokku" ? dokkuChecks(state.variables, state.secretNames) : []),
     ],
   };
 }
 
-function dokkuChecks(variableNames: Set<string>, secretNames: Set<string>): GitHubPolicyCheck[] {
+function dokkuChecks(variableInspection: Inspection<Set<string>>, secretNames: Set<string>): GitHubPolicyCheck[] {
+  const variableNames = variableInspection.status === "success" ? variableInspection.value : new Set<string>();
   const available = (name: string) => variableNames.has(name) || secretNames.has(name);
   const required = (name: "DOKKU_HOST" | "DOKKU_APP"): GitHubPolicyCheck => ({
     id: name.toLowerCase(),
     title: `${name} deployment setting`,
-    status: available(name) ? "pass" : "missing",
+    status: available(name) ? "pass" : variableInspection.status === "unknown" ? "blocked" : "missing",
     severity: "high",
     details: available(name)
       ? `${name} exists as a repository variable or secret.`
-      : `${name} is missing; add it as a repository variable or secret.`,
+      : variableInspection.status === "unknown"
+        ? `${name} could not be verified because repository variable inspection failed: ${variableInspection.error}`
+        : `${name} is missing; add it as a repository variable or secret.`,
     desired: { variableOrSecretExists: true },
-    actual: { exists: available(name) },
-    fixAvailable: !available(name),
+    actual: { exists: available(name) ? true : variableInspection.status === "success" ? false : "unknown", variableInspection: inspectionEvidence(variableInspection) },
+    fixAvailable: variableInspection.status === "success" && !available(name),
   });
 
   return [
@@ -397,13 +417,15 @@ function dokkuChecks(variableNames: Set<string>, secretNames: Set<string>): GitH
     {
       id: "dokku_user",
       title: "DOKKU_USER deployment setting",
-      status: "pass",
+      status: variableInspection.status === "unknown" && !available("DOKKU_USER") ? "blocked" : "pass",
       severity: "info",
       details: available("DOKKU_USER")
         ? "DOKKU_USER exists as a repository variable or secret."
-        : "DOKKU_USER is optional and defaults to dokku.",
+        : variableInspection.status === "unknown"
+          ? `DOKKU_USER could not be verified because repository variable inspection failed: ${variableInspection.error}`
+          : "DOKKU_USER is optional and defaults to dokku.",
       desired: { optional: true },
-      actual: { exists: available("DOKKU_USER") },
+      actual: { exists: available("DOKKU_USER") ? true : variableInspection.status === "success" ? false : "unknown", variableInspection: inspectionEvidence(variableInspection) },
       fixAvailable: false,
     },
   ];
@@ -448,19 +470,34 @@ function claudeSecretCheck(secretExists: boolean): GitHubPolicyCheck {
 
 function dependencyReviewCheck(
   isPrivate: boolean,
-  securityAndAnalysisAvailable: boolean,
-  variableSet: boolean,
+  capability: DependencyReviewCapability,
+  securityAndAnalysis: unknown,
+  variableInspection: Inspection<Set<string>>,
 ): GitHubPolicyCheck {
-  if (isPrivate && !securityAndAnalysisAvailable) {
+  const variableSet = variableInspection.status === "success"
+    ? variableInspection.value.has(DEPENDENCY_REVIEW_VARIABLE)
+    : undefined;
+  if (isPrivate && capability !== "supported") {
     return {
       id: "dependency_review",
       title: "Dependency review behavior",
       status: "blocked",
       severity: "medium",
-      details: "Private repository security features are unavailable; dependency review enforcement requires manual GitHub plan or security configuration.",
+      details: capability === "unsupported"
+        ? "Dependency review is disabled for this private repository; enable GitHub Code Security or GitHub Advanced Security before enabling the workflow."
+        : "Dependency review capability could not be proven from visible GitHub security settings; verify the repository plan and security configuration manually.",
       desired: { repositoryVariable: { ENABLE_DEPENDENCY_REVIEW: true } },
-      actual: { securityAndAnalysisAvailable, repositoryVariableSet: variableSet },
+      actual: { capability, securityAndAnalysis, repositoryVariableSet: variableSet ?? "unknown", variableInspection: inspectionEvidence(variableInspection) },
       fixAvailable: false,
+    };
+  }
+
+  if (isPrivate && variableInspection.status === "unknown") {
+    return {
+      id: "dependency_review", title: "Dependency review behavior", status: "blocked", severity: "medium",
+      details: `Dependency review is supported, but the enablement variable could not be verified: ${variableInspection.error}`,
+      desired: { repositoryVariable: { ENABLE_DEPENDENCY_REVIEW: true } },
+      actual: { capability, securityAndAnalysis, repositoryVariableSet: "unknown", variableInspection: inspectionEvidence(variableInspection) }, fixAvailable: false,
     };
   }
 
@@ -475,9 +512,45 @@ function dependencyReviewCheck(
         : "Private repository supports dependency review; set ENABLE_DEPENDENCY_REVIEW=true."
       : "Public repository supports dependency review.",
     desired: isPrivate ? { repositoryVariable: { ENABLE_DEPENDENCY_REVIEW: true } } : { publicRepository: true },
-    actual: { securityAndAnalysisAvailable, repositoryVariableSet: variableSet },
+    actual: { capability, securityAndAnalysis, repositoryVariableSet: variableSet ?? false, variableInspection: inspectionEvidence(variableInspection) },
     fixAvailable: isPrivate && !variableSet,
   };
+}
+
+function inspectDependencyReviewCapability(repoSettings: RepoSettings): DependencyReviewCapability {
+  if (repoSettings.private === false) return "supported";
+  if (repoSettings.private !== true) return "unknown";
+  const settings = repoSettings.security_and_analysis;
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return "unknown";
+  let malformed = false;
+  const entries = ["code_security", "advanced_security"].flatMap((key) => {
+    const value = (settings as Record<string, unknown>)[key];
+    if (value === undefined) return [];
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      malformed = true;
+      return [];
+    }
+    const status = (value as { status?: unknown }).status;
+    if (status !== "enabled" && status !== "disabled") {
+      malformed = true;
+      return [];
+    }
+    return [status];
+  });
+  if (entries.includes("enabled")) return "supported";
+  if (malformed) return "unknown";
+  if (entries.length > 0 && entries.every((status) => status === "disabled")) return "unsupported";
+  return "unknown";
+}
+
+function isVariableRecord(value: unknown): value is { name: string; value: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const variable = value as { name?: unknown; value?: unknown };
+  return typeof variable.name === "string" && typeof variable.value === "string";
+}
+
+function inspectionEvidence<T>(inspection: Inspection<T>): { status: "success" } | { status: "unknown"; error: string } {
+  return inspection.status === "success" ? { status: "success" } : inspection;
 }
 
 function branchProtectionCheck(
