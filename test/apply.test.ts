@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -193,6 +194,24 @@ describe("applyRepo", () => {
       expect(deploy).toContain("git ls-remote origin \"refs/heads/$branch\"");
     });
   });
+
+  for (const branch of [`double"quote`, "single'quote"]) {
+    test(`keeps a generated Dokku workflow idempotent for the ${branch} branch`, async () => {
+      await withTempRepo(async (repoPath) => {
+        execFileSync("git", ["init", "-q", "-b", branch], { cwd: repoPath });
+        await writeJson(join(repoPath, "package.json"), {
+          packageManager: "bun@1.3.6",
+          scripts: { test: "bun test" },
+        });
+        await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+        await applyRepo(repoPath, "standard", false, "dokku");
+        const second = await applyRepo(repoPath, "standard", false, "dokku");
+
+        expect(second.appliedFileChanges.every((change) => change.status === "unchanged")).toBe(true);
+      });
+    });
+  }
 
   test("preserves existing files", async () => {
     await withTempRepo(async (repoPath) => {

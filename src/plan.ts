@@ -404,7 +404,7 @@ function dokkuDeployWorkflowDrift(content: string): string | null {
   if (!/github\.event\.workflow_run\.head_repository\.full_name\s*==\s*github\.repository/m.test(content)) {
     issues.push("same-repository check");
   }
-  if (!/github\.event\.workflow_run\.head_branch\s*==\s*['"][^'"\n]+['"]/m.test(content)) {
+  if (!/github\.event\.workflow_run\.head_branch\s*==\s*'(?:''|[^'\n])+'/m.test(content)) {
     issues.push("default-branch check");
   }
   if (!/git ls-remote origin ["']refs\/heads\/\$branch["']/m.test(content)
