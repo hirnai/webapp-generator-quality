@@ -3,10 +3,41 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, test } from "bun:test";
 import { applyRepo } from "../src/apply";
-import { exists } from "../src/fs";
+import { exists, writeNewFile } from "../src/fs";
+import { PartialApplyError } from "../src/errors";
 import { withTempRepo, writeJson } from "./helpers";
 
 describe("applyRepo", () => {
+  test.each([1, 2, 3, 4])("reports completed and unattempted files when local write %s fails", async (failureAt) => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.3.6", scripts: { lint: "eslint ." } });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+      let writes = 0;
+
+      try {
+        await applyRepo(repoPath, "minimal", false, undefined, {
+          writeNewFile: async (...args) => {
+            writes += 1;
+            if (writes === failureAt) throw new Error("injected local write failure");
+            await writeNewFile(...args);
+          },
+        });
+        throw new Error("expected apply to fail");
+      } catch (error) {
+        expect(error).toBeInstanceOf(PartialApplyError);
+        const report = (error as PartialApplyError).report;
+        if (!("appliedFileChanges" in report)) throw error;
+        expect(report.appliedFileChanges.filter((change) => change.status === "applied")).toHaveLength(failureAt - 1);
+        expect(report.appliedFileChanges.filter((change) => change.status === "failed")).toHaveLength(1);
+        expect(report.appliedFileChanges.filter((change) => change.status === "unattempted")).toHaveLength(4 - failureAt);
+        for (const change of report.appliedFileChanges.filter((candidate) => candidate.status === "applied")) {
+          expect(await exists(join(repoPath, change.path))).toBe(true);
+        }
+        expect(report.applyError?.retry).toContain("Inspect");
+      }
+    });
+  });
+
   test("dry-run reports changes without writing files", async () => {
     await withTempRepo(async (repoPath) => {
       await writeJson(join(repoPath, "package.json"), {

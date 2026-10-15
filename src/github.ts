@@ -6,6 +6,7 @@ import type {
   Profile,
 } from "./types";
 import { FILE_LINES_CHECK } from "./file-lines-workflow";
+import { PartialApplyError } from "./errors";
 
 export type CommandResult = {
   stdout: string;
@@ -144,19 +145,20 @@ class GitHubPolicyClient {
     }
 
     const appliedActions: GitHubPolicyAction[] = [];
-    for (const action of actions) {
+    for (const [index, action] of actions.entries()) {
       if (action.status !== "planned") {
         appliedActions.push(action);
         continue;
       }
 
-      if (action.id === "repo_merge_settings") {
+      try {
+        if (action.id === "repo_merge_settings") {
         await this.ghApi(["--method", "PATCH", `repos/${repo}`, ...repoSettingsFields()]);
         appliedActions.push({ ...action, status: "applied", details: "Repository merge settings updated." });
-      } else if (action.id === "dependency_review") {
+        } else if (action.id === "dependency_review") {
         await this.runGh(["variable", "set", DEPENDENCY_REVIEW_VARIABLE, "--repo", repo, "--body", "true"]);
         appliedActions.push({ ...action, status: "applied", details: "Repository variable set to true." });
-      } else if (action.id === "claude_secret") {
+        } else if (action.id === "claude_secret") {
         const envName = options.claudeTokenEnv;
         const token = envName ? this.env[envName] : undefined;
         if (!envName || !token) {
@@ -169,7 +171,7 @@ class GitHubPolicyClient {
         }
         await this.runGh(["secret", "set", SECRET_NAME, "--repo", repo], { stdin: token });
         appliedActions.push({ ...action, status: "applied", details: "Repository secret set from environment variable." });
-      } else if (action.id.startsWith("dokku_")) {
+        } else if (action.id.startsWith("dokku_")) {
         const name = action.id === "dokku_ssh_private_key" ? DOKKU_SECRET : action.id.toUpperCase();
         const value = this.env[name];
         if (!value) {
@@ -183,7 +185,7 @@ class GitHubPolicyClient {
           await this.runGh(["variable", "set", name, "--repo", repo, "--body", value]);
           appliedActions.push({ ...action, status: "applied", details: "Repository variable set from environment variable." });
         }
-      } else if (action.id === "file_line_limit") {
+        } else if (action.id === "file_line_limit") {
         const branch = planned.detected.defaultBranch;
         if (!branch || !planned.detected.planSupportsBranchProtection) {
           appliedActions.push({ ...action, status: "blocked" });
@@ -218,7 +220,7 @@ class GitHubPolicyClient {
         } else {
           throw commandError("gh api", result);
         }
-      } else if (action.id === "branch_protection") {
+        } else if (action.id === "branch_protection") {
         const branch = planned.detected.defaultBranch;
         if (!branch || !planned.detected.planSupportsBranchProtection) {
           appliedActions.push({ ...action, status: "blocked" });
@@ -238,6 +240,25 @@ class GitHubPolicyClient {
         } else {
           throw commandError("gh api", result);
         }
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const retry = `Inspect GitHub before retrying ${action.action}; the mutation outcome may be ambiguous.`;
+        const unattempted = actions.slice(index + 1).map((later) => ({
+          ...later,
+          status: "unattempted" as const,
+          details: `Not attempted because ${action.action} failed.`,
+        }));
+        const partialReport: GitHubPolicyReport = {
+          ...planned,
+          appliedActions: [
+            ...appliedActions,
+            { ...action, status: "failed", details: `${message} ${retry}` },
+            ...unattempted,
+          ],
+          applyError: { message, action: action.id, retry },
+        };
+        throw new PartialApplyError(`Failed to apply ${action.action}: ${message}`, partialReport);
       }
     }
 

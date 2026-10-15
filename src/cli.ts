@@ -4,6 +4,7 @@ import { applyRepo } from "./apply";
 import { applyGitHubPolicy, inspectGitHubPolicy, planGitHubPolicy } from "./github";
 import { inspectRepoWithOptions, planRepo } from "./plan";
 import type { DeployTarget, GitHubPolicyReport, Profile } from "./types";
+import { PartialApplyError } from "./errors";
 
 type Command = "inspect" | "plan" | "apply";
 type Namespace = "quality" | "github";
@@ -164,6 +165,15 @@ Deploy targets:
 }
 
 main(process.argv.slice(2)).catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  if (error instanceof PartialApplyError) {
+    if (process.argv.slice(2).includes("--json")) {
+      process.stdout.write(`${JSON.stringify(error.report, null, 2)}\n`);
+    } else {
+      const applyError = error.report.applyError;
+      process.stderr.write(`${error.message}\n${applyError?.retry ?? "Inspect the target before retrying."}\n`);
+    }
+  } else {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  }
   process.exitCode = 1;
 });
