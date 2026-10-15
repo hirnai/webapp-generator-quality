@@ -40,7 +40,11 @@ describe("github policy", () => {
       expect(attempted.filter((action) => action.status === "applied")).toHaveLength(failureAt - 1);
       expect(attempted.filter((action) => action.status === "failed")).toHaveLength(1);
       const failedIndex = report.appliedActions!.findIndex((action) => action.status === "failed");
-      expect(report.appliedActions!.slice(failedIndex + 1).every((action) => action.status === "unattempted")).toBe(true);
+      const plannedById = new Map(report.plannedActions!.map((action) => [action.id, action]));
+      for (const action of report.appliedActions!.slice(failedIndex + 1)) {
+        const plannedAction = plannedById.get(action.id)!;
+        expect(action.status).toBe(plannedAction.status === "planned" ? "unattempted" : plannedAction.status);
+      }
       expect(report.applyError?.retry).toContain("Inspect GitHub before retrying");
     }
   });

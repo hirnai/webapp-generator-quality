@@ -244,11 +244,11 @@ class GitHubPolicyClient {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const retry = `Inspect GitHub before retrying ${action.action}; the mutation outcome may be ambiguous.`;
-        const unattempted = actions.slice(index + 1).map((later) => ({
-          ...later,
-          status: "unattempted" as const,
-          details: `Not attempted because ${action.action} failed.`,
-        }));
+        const unattempted = actions.slice(index + 1).map((later) =>
+          later.status === "planned"
+            ? { ...later, status: "unattempted" as const, details: `Not attempted because ${action.action} failed.` }
+            : later
+        );
         const partialReport: GitHubPolicyReport = {
           ...planned,
           appliedActions: [

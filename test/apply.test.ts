@@ -3,11 +3,56 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, test } from "bun:test";
 import { applyRepo } from "../src/apply";
-import { exists, writeNewFile } from "../src/fs";
+import { ConcurrentModificationError, exists, writeNewFile } from "../src/fs";
 import { PartialApplyError } from "../src/errors";
 import { withTempRepo, writeJson } from "./helpers";
 
 describe("applyRepo", () => {
+  test("skips a concurrent file creation and continues applying later files", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.3.6", scripts: { lint: "eslint ." } });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+      let writes = 0;
+
+      const report = await applyRepo(repoPath, "minimal", false, undefined, {
+        writeNewFile: async (...args) => {
+          writes += 1;
+          if (writes === 1) throw new ConcurrentModificationError("created concurrently; leaving it unchanged.");
+          await writeNewFile(...args);
+        },
+      });
+
+      expect(report.appliedFileChanges[0]).toEqual(expect.objectContaining({
+        status: "skipped",
+        details: "created concurrently; leaving it unchanged.",
+      }));
+      expect(report.appliedFileChanges.slice(1).every((change) => change.status === "applied")).toBe(true);
+    });
+  });
+
+  test("preserves resolved later file statuses in a partial report", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.3.6", scripts: { lint: "eslint ." } });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+      await mkdir(join(repoPath, ".github"));
+      await writeFile(join(repoPath, ".github", "pull_request_template.md"), "custom template\n", "utf8");
+
+      try {
+        await applyRepo(repoPath, "minimal", false, undefined, {
+          writeNewFile: async () => { throw new Error("injected local write failure"); },
+        });
+        throw new Error("expected apply to fail");
+      } catch (error) {
+        expect(error).toBeInstanceOf(PartialApplyError);
+        const report = (error as PartialApplyError).report;
+        if (!("appliedFileChanges" in report)) throw error;
+        expect(report.appliedFileChanges.find((change) => change.path === ".github/pull_request_template.md")).toEqual(
+          expect.objectContaining({ action: "preserve", status: "skipped", details: expect.stringContaining("preserves") }),
+        );
+      }
+    });
+  });
+
   test.each([1, 2, 3, 4])("reports completed and unattempted files when local write %s fails", async (failureAt) => {
     await withTempRepo(async (repoPath) => {
       await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.3.6", scripts: { lint: "eslint ." } });

@@ -8,9 +8,11 @@ import { PartialApplyError } from "./errors";
 
 type Command = "inspect" | "plan" | "apply";
 type Namespace = "quality" | "github";
+let jsonOutputRequested = false;
 
 async function main(argv: string[]): Promise<void> {
   const args = parseArgs(argv);
+  jsonOutputRequested = args.json;
   if (args.help) {
     printHelp();
     return;
@@ -166,7 +168,7 @@ Deploy targets:
 
 main(process.argv.slice(2)).catch((error) => {
   if (error instanceof PartialApplyError) {
-    if (process.argv.slice(2).includes("--json")) {
+    if (jsonOutputRequested) {
       process.stdout.write(`${JSON.stringify(error.report, null, 2)}\n`);
     } else {
       const applyError = error.report.applyError;

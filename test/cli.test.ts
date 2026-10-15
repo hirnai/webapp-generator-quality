@@ -35,7 +35,29 @@ describe("apply CLI failures", () => {
         retry: expect.stringContaining("Inspect GitHub before retrying"),
       }));
       expect(report.appliedActions[0]).toEqual(expect.objectContaining({ status: "failed" }));
-      expect(report.appliedActions.slice(1).every((action: { status: string }) => action.status === "unattempted")).toBe(true);
+      const plannedById = new Map(report.plannedActions.map((action: { id: string; status: string }) => [action.id, action]));
+      for (const action of report.appliedActions.slice(1)) {
+        const planned = plannedById.get(action.id) as { status: string };
+        expect(action.status).toBe(planned.status === "planned" ? "unattempted" : planned.status);
+      }
+
+      const humanProcess = Bun.spawn([
+        Bun.which("bun")!,
+        join(import.meta.dir, "..", "src", "cli.ts"),
+        "github", "apply", "owner/repo", "--profile", "standard", "--claude-token-env", "--json",
+      ], {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...Bun.env, PATH: `${binPath}${delimiter}${Bun.env.PATH ?? ""}` },
+      });
+      const [humanExitCode, humanStdout, humanStderr] = await Promise.all([
+        humanProcess.exited,
+        new Response(humanProcess.stdout).text(),
+        new Response(humanProcess.stderr).text(),
+      ]);
+      expect(humanExitCode).toBe(1);
+      expect(humanStdout).toBe("");
+      expect(humanStderr).toContain("Inspect GitHub before retrying");
     });
   });
 });

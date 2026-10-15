@@ -1,6 +1,7 @@
 import { unlink } from "node:fs/promises";
 import { planRepo } from "./plan";
 import {
+  ConcurrentModificationError,
   UnsafeOutputPathError,
   assertNoOutputSymlinks,
   repoFile,
@@ -90,13 +91,17 @@ export async function applyRepo(
         details: change.action === "update" ? "File updated." : "File created.",
       });
     } catch (error) {
+      if (error instanceof ConcurrentModificationError) {
+        appliedFileChanges.push({ ...change, status: "skipped", details: error.message });
+        continue;
+      }
       const message = error instanceof Error ? error.message : String(error);
       const retry = `Inspect ${change.path} before retrying; the write outcome may be ambiguous.`;
-      const remaining = report.plannedFileChanges.slice(index + 1).map((later) => ({
-        ...later,
-        status: "unattempted" as const,
-        details: `Not attempted because ${change.path} failed.`,
-      }));
+      const remaining = report.plannedFileChanges.slice(index + 1).map((later) =>
+        later.status === "planned"
+          ? { ...later, status: "unattempted" as const, details: `Not attempted because ${change.path} failed.` }
+          : later
+      );
       const partialReport: QualityReport = {
         ...report,
         plannedFileChanges: stripFileContent(report.plannedFileChanges),
