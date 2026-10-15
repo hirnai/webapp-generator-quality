@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -221,6 +222,97 @@ describe("applyRepo", () => {
         }),
       );
       expect(deploy).toContain("fetch-depth: 0");
+    });
+  });
+
+  test("updates a previously generated Dokku workflow with the automatic deploy safety gates", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "deploy.yml"), [
+        "# Managed by webapp-generator quality. Safe to regenerate.",
+        "name: Deploy",
+        "on:",
+        "  workflow_run:",
+        "    workflows:",
+        "      - Code Quality",
+        "jobs:",
+        "  deploy:",
+        "    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}",
+        "    env:",
+        "      DOKKU_HOST: ${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}",
+        "      DOKKU_APP: ${{ vars.DOKKU_APP || secrets.DOKKU_APP }}",
+        "      DOKKU_USER: ${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}",
+        "    steps:",
+        "      - uses: actions/checkout@v7",
+        "        with:",
+        "          fetch-depth: 0",
+        "      - run: printf '%s\\n' \"${{ secrets.DOKKU_SSH_PRIVATE_KEY }}\"",
+        "      - run: git push --force dokku HEAD:master",
+        "",
+      ].join("\n"), "utf8");
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(join(repoPath, ".github", "workflows", "deploy.yml"), "utf8");
+
+      expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+        path: ".github/workflows/deploy.yml",
+        action: "update",
+        status: "applied",
+      }));
+      expect(deploy).toContain("github.event.workflow_run.event == 'push'");
+      expect(deploy).toContain("github.event.workflow_run.head_repository.full_name == github.repository");
+      expect(deploy).toContain("github.event.workflow_run.head_branch == 'main'");
+      expect(deploy).toContain("git ls-remote origin \"refs/heads/$branch\"");
+    });
+  });
+
+  for (const branch of [`double"quote`, "single'quote"]) {
+    test(`keeps a generated Dokku workflow idempotent for the ${branch} branch`, async () => {
+      await withTempRepo(async (repoPath) => {
+        execFileSync("git", ["init", "-q", "-b", branch], { cwd: repoPath });
+        await writeJson(join(repoPath, "package.json"), {
+          packageManager: "bun@1.3.6",
+          scripts: { test: "bun test" },
+        });
+        await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+        await applyRepo(repoPath, "standard", false, "dokku");
+        const second = await applyRepo(repoPath, "standard", false, "dokku");
+
+        expect(second.appliedFileChanges.every((change) => change.status === "unchanged")).toBe(true);
+      });
+    });
+  }
+
+  test("regenerates a managed Dokku workflow after the default branch is renamed", async () => {
+    await withTempRepo(async (repoPath) => {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repoPath });
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      await applyRepo(repoPath, "standard", false, "dokku");
+      execFileSync("git", ["branch", "-m", "trunk"], { cwd: repoPath });
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(join(repoPath, ".github", "workflows", "deploy.yml"), "utf8");
+
+      expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+        path: ".github/workflows/deploy.yml",
+        action: "update",
+        status: "applied",
+      }));
+      expect(deploy).toContain("      - 'trunk'");
+      expect(deploy).toContain("github.event.workflow_run.head_branch == 'trunk'");
+      expect(deploy).toContain("branch='trunk'");
+      expect(deploy).not.toContain("'main'");
     });
   });
 

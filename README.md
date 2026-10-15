@@ -34,8 +34,9 @@ a workflow that cannot install pnpm.
 
 ## Optional CD
 
-Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku after the generated `CI` workflow passes on the repository default branch.
+Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku after the generated `Code Quality` workflow passes on the repository default branch.
 The workflow force-updates the Dokku app ref, treating GitHub as the source of truth and Dokku git history as deployment state.
+Automatic deploys only trust a successful run triggered by a push (not a pull request) from the same repository on the resolved default branch, and the candidate commit must still be the current branch head at deploy time, so a fork, a stale CI run, or a rerun of an old run cannot force a rollback. Manual `workflow_dispatch` runs are authorized separately (by the repository-write access GitHub already requires) and can target an explicit `ref`, bypassing those automatic checks intentionally.
 
 The generated workflow expects repository configuration:
 
