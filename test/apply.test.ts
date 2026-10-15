@@ -213,6 +213,33 @@ describe("applyRepo", () => {
     });
   }
 
+  test("regenerates a managed Dokku workflow after the default branch is renamed", async () => {
+    await withTempRepo(async (repoPath) => {
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repoPath });
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      await applyRepo(repoPath, "standard", false, "dokku");
+      execFileSync("git", ["branch", "-m", "trunk"], { cwd: repoPath });
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(join(repoPath, ".github", "workflows", "deploy.yml"), "utf8");
+
+      expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+        path: ".github/workflows/deploy.yml",
+        action: "update",
+        status: "applied",
+      }));
+      expect(deploy).toContain("      - 'trunk'");
+      expect(deploy).toContain("github.event.workflow_run.head_branch == 'trunk'");
+      expect(deploy).toContain("branch='trunk'");
+      expect(deploy).not.toContain("'main'");
+    });
+  });
+
   test("preserves existing files", async () => {
     await withTempRepo(async (repoPath) => {
       await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });

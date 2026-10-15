@@ -32,7 +32,7 @@ type DesiredFile = {
   title: string;
   checkId: string;
   render: (detected: DetectedStack) => string;
-  drift?: (content: string) => string | null;
+  drift?: (content: string, detected: DetectedStack) => string | null;
   repair?: (content: string, detected: DetectedStack) => string | null;
 };
 
@@ -119,7 +119,7 @@ function deployFileForTarget(target: DeployTarget): DesiredFile {
       repair: (content, detected) => {
         if (!isManagedWorkflow(content)) return null;
         const patched = content.replace(/^      - CI$/m, "      - Code Quality");
-        return dokkuDeployWorkflowDrift(patched) ? renderDokkuDeployWorkflow(detected) : patched;
+        return dokkuDeployWorkflowDrift(patched, detected) ? renderDokkuDeployWorkflow(detected) : patched;
       },
     };
   }
@@ -206,7 +206,7 @@ async function checksForFiles(
     const filePath = repoFile(repoPath, file.path);
     const content = await readText(filePath);
     const fileExists = content !== null;
-    const drift = fileExists && file.drift ? file.drift(content) : null;
+    const drift = fileExists && file.drift ? file.drift(content, detected) : null;
     checks.push({
       id: file.checkId,
       title: file.title,
@@ -306,11 +306,11 @@ async function planFileChanges(
       continue;
     }
     if (fileExists) {
-      const drift = file.drift ? file.drift(existingContent) : null;
+      const drift = file.drift ? file.drift(existingContent, detected) : null;
       if (drift) {
         const repairedContent = file.repair ? file.repair(existingContent, detected) : file.render(detected);
         const remainingDrift =
-          repairedContent && file.drift ? file.drift(repairedContent) : null;
+          repairedContent && file.drift ? file.drift(repairedContent, detected) : null;
         changes.push({
           path: file.path,
           action: repairedContent ? "update" : "manual",
@@ -394,7 +394,7 @@ export function claudeWorkflowDrift(content: string): string | null {
   return null;
 }
 
-function dokkuDeployWorkflowDrift(content: string): string | null {
+function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack): string | null {
   if (!isManagedWorkflow(content)) return null;
 
   const issues: string[] = [];
@@ -404,8 +404,16 @@ function dokkuDeployWorkflowDrift(content: string): string | null {
   if (!/github\.event\.workflow_run\.head_repository\.full_name\s*==\s*github\.repository/m.test(content)) {
     issues.push("same-repository check");
   }
-  if (!/github\.event\.workflow_run\.head_branch\s*==\s*'(?:''|[^'\n])+'/m.test(content)) {
+  const yamlBranch = `'${detected.defaultBranch.replace(/'/g, "''")}'`;
+  const shellBranch = `'${detected.defaultBranch.replace(/'/g, "'\\''")}'`;
+  if (!new RegExp(`^    branches:\\s*\\n      - ${escapeRegExp(yamlBranch)}\\s*$`, "m").test(content)) {
+    issues.push("default-branch trigger filter");
+  }
+  if (!new RegExp(`github\\.event\\.workflow_run\\.head_branch\\s*==\\s*${escapeRegExp(yamlBranch)}`, "m").test(content)) {
     issues.push("default-branch check");
+  }
+  if (!new RegExp(`^\\s*branch=${escapeRegExp(shellBranch)}\\s*$`, "m").test(content)) {
+    issues.push("freshness-check branch");
   }
   if (!/git ls-remote origin ["']refs\/heads\/\$branch["']/m.test(content)
     || !/if \[ ["']\$candidate_sha["'] != ["']\$current_sha["'] \]; then/m.test(content)) {
@@ -421,6 +429,10 @@ function dokkuDeployWorkflowDrift(content: string): string | null {
   return issues.length
     ? `.github/workflows/deploy.yml is missing ${issues.join(", ")}.`
     : null;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export function repairClaudeWorkflow(content: string): string | null {
