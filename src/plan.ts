@@ -108,14 +108,14 @@ const EDITORCONFIG_FILE: DesiredFile = {
   render: renderEditorConfig,
 };
 
-function deployFileForTarget(target: DeployTarget): DesiredFile {
+function deployFileForTarget(target: DeployTarget, strict = false): DesiredFile {
   if (target === "dokku") {
     return {
       path: ".github/workflows/deploy.yml",
       title: "Dokku deployment workflow",
       checkId: "deploy_workflow_dokku",
       render: renderDokkuDeployWorkflow,
-      drift: dokkuDeployWorkflowDrift,
+      drift: (content, detected) => dokkuDeployWorkflowDrift(content, detected, strict),
       repair: (content, detected) => {
         if (!isManagedWorkflow(content)) return null;
         const patched = content.replace(/^      - CI$/m, "      - Code Quality");
@@ -163,13 +163,14 @@ export async function inspectRepoWithOptions(
 export async function planRepo(repoPath: string, options: PlanOptions): Promise<QualityReport> {
   const resolvedRepo = resolve(repoPath);
   const detected = await detectRepo(resolvedRepo);
-  const desiredFiles = filesForProfile(options.profile);
-  const deployFiles = options.deployTarget ? [deployFileForTarget(options.deployTarget)] : [];
+  const desiredFiles = options.deploymentOnly ? [] : filesForProfile(options.profile);
+  const deployFiles = options.deployTarget ? [deployFileForTarget(options.deployTarget, options.deploymentOnly)] : [];
   const allDesiredFiles = [...desiredFiles, ...deployFiles];
-  const plannedFileChanges = await planFileChanges(resolvedRepo, detected, allDesiredFiles, true);
+  const plannedFileChanges = (await planFileChanges(resolvedRepo, detected, allDesiredFiles, true))
+    .filter(change => !options.deploymentOnly || change.path === ".github/workflows/deploy.yml");
   const checks = await checksForFiles(resolvedRepo, detected, allDesiredFiles, options.profile === "secure", options.deployTarget);
   const manualActionsNeeded = [
-    ...manualActionsForProfile(options.profile),
+    ...(options.deploymentOnly ? [] : manualActionsForProfile(options.profile)),
     ...manualActionsForDeployTarget(options.deployTarget),
   ];
 
@@ -177,7 +178,7 @@ export async function planRepo(repoPath: string, options: PlanOptions): Promise<
     repoPath: resolvedRepo,
     detected,
     selectedProfile: options.profile,
-    checks,
+    checks: options.deploymentOnly ? checks.filter(check => check.id === "deploy_workflow_dokku") : checks,
     plannedFileChanges: options.includeContent === false
       ? plannedFileChanges.map(({ content, previousContent, ...change }) => change)
       : options.includePreviousContent
@@ -394,8 +395,8 @@ export function claudeWorkflowDrift(content: string): string | null {
   return null;
 }
 
-function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack): string | null {
-  if (!isManagedWorkflow(content)) return null;
+function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack, strict = false): string | null {
+  if (!strict && !isManagedWorkflow(content)) return null;
 
   const issues: string[] = [];
   if (/^      - CI$/m.test(content)) issues.push("Code Quality workflow trigger");

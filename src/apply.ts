@@ -15,6 +15,7 @@ export type ApplyRepoDependencies = {
   writeNewFile?: typeof writeNewFile;
   replaceManagedFile?: typeof replaceManagedFile;
   unlink?: typeof unlink;
+  deploymentOnly?: boolean;
 };
 
 export async function applyRepo(
@@ -24,7 +25,7 @@ export async function applyRepo(
   deployTarget?: DeployTarget,
   dependencies: ApplyRepoDependencies = {},
 ): Promise<QualityReport> {
-  const report = await planRepo(repoPath, { profile, includeContent: true, includePreviousContent: true, deployTarget });
+  const report = await planRepo(repoPath, { profile, includeContent: true, includePreviousContent: true, deployTarget, deploymentOnly: dependencies.deploymentOnly });
   const appliedFileChanges: FileChange[] = [];
   const unsafePaths = new Map<string, string>();
 
