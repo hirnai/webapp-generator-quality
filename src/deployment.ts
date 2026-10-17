@@ -43,8 +43,9 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
     const variables = fetchSettings("variables");
     const secrets = fetchSettings("secrets");
     const names = ["DOKKU_HOST", "DOKKU_APP", "DOKKU_USER"];
-    if (names.some(name => !variables.some(setting => setting.name === name))) variables.push(...fetchSettings("variables", true));
-    if ([...names, "DOKKU_SSH_PRIVATE_KEY"].some(name => !variables.some(setting => setting.name === name) && !secrets.some(setting => setting.name === name))) secrets.push(...fetchSettings("secrets", true));
+    const inheritedNames = names.filter(name => name !== "DOKKU_USER" || (process.env.DOKKU_USER && process.env.DOKKU_USER !== "dokku"));
+    if (inheritedNames.some(name => !variables.some(setting => setting.name === name))) variables.push(...fetchSettings("variables", true));
+    if ([...inheritedNames, "DOKKU_SSH_PRIVATE_KEY"].some(name => !variables.some(setting => setting.name === name) && !secrets.some(setting => setting.name === name))) secrets.push(...fetchSettings("secrets", true));
     for (const name of names) {
       const variable = variables.find(setting => setting.name === name)?.value;
       const secret = secrets.some(setting => setting.name === name);

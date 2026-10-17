@@ -83,3 +83,16 @@ test("secret-backed targets are discovered and explicit comparisons explain the 
     if (previousApp === undefined) delete process.env.DOKKU_APP; else process.env.DOKKU_APP = previousApp;
   }
 });
+
+test("a complete repository setup does not require organization access for the default user", async () => {
+  await withTempRepo(async repo => {
+    await deploymentReport(repo, "apply");
+    const github = (args: string[]) => {
+      if (args[0] === "repo") return { nameWithOwner: "acme/app" };
+      if (args[1]!.includes("organization-")) throw new Error("Forbidden");
+      return args[1]!.endsWith("variables") ? [{ variables: ["DOKKU_HOST", "DOKKU_APP"].map(name => ({ name, value: process.env[name] || "configured" })) }]
+        : [{ secrets: [{ name: "DOKKU_SSH_PRIVATE_KEY" }] }];
+    };
+    expect(await deploymentReport(repo, "inspect", false, github)).toMatchObject({ status: "configured" });
+  });
+});
