@@ -152,6 +152,7 @@ file line limit: ${fileLines}
 function printHelp(): void {
   process.stdout.write(`Usage:
   bun run src/cli.ts deployment inspect <repo> --json
+  bun run src/cli.ts deployment plan <repo> --json
   bun run src/cli.ts deployment apply <repo> [--dry-run]
   bun run src/cli.ts quality inspect <repo> --json
   bun run src/cli.ts quality plan <repo> --profile standard --json

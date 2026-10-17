@@ -35,6 +35,51 @@ test("inspection requires both a valid workflow and GitHub deployment settings",
     expect(missing.checks.find(check => check.id === "deploy_workflow_dokku")?.status).toBe("missing");
     await deploymentReport(repo, "apply");
     expect(await deploymentReport(repo, "inspect", false, github)).toMatchObject({ status: "configured" });
-    expect(await deploymentReport(repo, "inspect", false, () => { throw new Error("Unauthorized"); })).toMatchObject({ status: "needs-attention" });
+    expect(await deploymentReport(repo, "inspect", false, () => { throw new Error("Unauthorized"); })).toMatchObject({ status: "unknown" });
   });
+});
+
+test("deployment dry run leaves the workflow absent", async () => {
+  await withTempRepo(async repo => {
+    const report = await deploymentReport(repo, "apply", true);
+    expect(report.appliedFileChanges[0]?.status).toBe("planned");
+    expect(await Bun.file(join(repo, ".github/workflows/deploy.yml")).exists()).toBe(false);
+  });
+});
+
+test("inspection discovers inherited organization targets and the default Dokku user", async () => {
+  await withTempRepo(async repo => {
+    await deploymentReport(repo, "apply");
+    const github = (args: string[]) => {
+      if (args[0] === "repo") return { nameWithOwner: "acme/app" };
+      const path = args[1]!;
+      if (path.endsWith("organization-variables")) return [{ variables: ["DOKKU_HOST", "DOKKU_APP"].map(name => ({ name, value: process.env[name] || "inherited" })) }];
+      if (path.endsWith("organization-secrets")) return [{ secrets: [{ name: "DOKKU_SSH_PRIVATE_KEY" }] }];
+      return path.endsWith("variables") ? [{ variables: [] }] : [{ secrets: [] }];
+    };
+    expect(await deploymentReport(repo, "inspect", false, github)).toMatchObject({ status: "configured" });
+  });
+});
+
+test("secret-backed targets are discovered and explicit comparisons explain the limitation", async () => {
+  const previousHost = process.env.DOKKU_HOST;
+  const previousApp = process.env.DOKKU_APP;
+  delete process.env.DOKKU_HOST;
+  delete process.env.DOKKU_APP;
+  try {
+    await withTempRepo(async repo => {
+      await deploymentReport(repo, "apply");
+      const github = (args: string[]) => args[0] === "repo" ? { nameWithOwner: "acme/app" }
+        : args[1]!.endsWith("variables") ? [{ variables: [] }]
+        : [{ secrets: ["DOKKU_HOST", "DOKKU_APP", "DOKKU_SSH_PRIVATE_KEY"].map(name => ({ name })) }];
+      expect(await deploymentReport(repo, "inspect", false, github)).toMatchObject({ status: "configured" });
+      process.env.DOKKU_HOST = "expected.example.com";
+      const report = await deploymentReport(repo, "inspect", false, github);
+      expect(report.status).toBe("needs-attention");
+      expect(report.checks.find(check => check.id === "dokku_host")?.details).toContain("cannot be compared");
+    });
+  } finally {
+    if (previousHost === undefined) delete process.env.DOKKU_HOST; else process.env.DOKKU_HOST = previousHost;
+    if (previousApp === undefined) delete process.env.DOKKU_APP; else process.env.DOKKU_APP = previousApp;
+  }
 });
