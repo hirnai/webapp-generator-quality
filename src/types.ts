@@ -72,6 +72,7 @@ export interface ApplyError {
 }
 
 export interface PlanOptions {
+  deploymentOnly?: boolean;
   profile: Profile;
   includeContent?: boolean;
   /**

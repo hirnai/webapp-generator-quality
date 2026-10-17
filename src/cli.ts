@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { deploymentReport } from "./deployment";
 import { inspectHybridPrerequisite } from "./hybrid";
 import { applyRepo } from "./apply";
 import { applyGitHubPolicy, inspectGitHubPolicy, planGitHubPolicy } from "./github";
@@ -7,7 +8,7 @@ import type { DeployTarget, GitHubPolicyReport, Profile } from "./types";
 import { PartialApplyError } from "./errors";
 
 type Command = "inspect" | "plan" | "apply";
-type Namespace = "quality" | "github";
+type Namespace = "quality" | "github" | "deployment";
 let jsonOutputRequested = false;
 
 async function main(argv: string[]): Promise<void> {
@@ -21,6 +22,11 @@ async function main(argv: string[]): Promise<void> {
   if (!isNamespace(args.namespace) || !isCommand(args.command) || !args.repo) {
     printHelp();
     process.exitCode = 1;
+    return;
+  }
+
+  if (args.namespace === "deployment") {
+    process.stdout.write(`${JSON.stringify(await deploymentReport(args.repo, args.command, args.dryRun), null, 2)}\n`);
     return;
   }
 
@@ -106,7 +112,7 @@ function isCommand(value: string | undefined): value is Command {
 }
 
 function isNamespace(value: string | undefined): value is Namespace {
-  return value === "quality" || value === "github";
+  return value === "quality" || value === "github" || value === "deployment";
 }
 
 function isProfile(value: string | undefined): value is Profile {
@@ -145,6 +151,9 @@ file line limit: ${fileLines}
 
 function printHelp(): void {
   process.stdout.write(`Usage:
+  bun run src/cli.ts deployment inspect <repo> --json
+  bun run src/cli.ts deployment plan <repo> --json
+  bun run src/cli.ts deployment apply <repo> [--dry-run]
   bun run src/cli.ts quality inspect <repo> --json
   bun run src/cli.ts quality plan <repo> --profile standard --json
   bun run src/cli.ts quality apply <repo> --profile standard [--dry-run]
