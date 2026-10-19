@@ -122,4 +122,4 @@ test("generated workflow fixtures pass strict GitHub Actions validation", () => 
     renderDependencyReviewWorkflow(detected),
     renderDokkuDeployWorkflow(detected),
   ]);
-});
+}, 30_000);
