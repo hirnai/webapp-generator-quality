@@ -390,7 +390,7 @@ describe("github policy", () => {
     expect(secretSet?.args).not.toContain(token);
   });
 
-  test("private dependency-review unsupported is not a hard failure", async () => {
+  test("private dependency audit does not depend on GitHub security features", async () => {
     const { runner } = fakeRunner({
       repo: {
         ...baseRepo,
@@ -402,12 +402,13 @@ describe("github policy", () => {
     const report = await inspectGitHubPolicy("owner/repo", { profile: "standard", runner });
     const dependencyReview = report.checks.find((check) => check.id === "dependency_review");
 
-    expect(dependencyReview?.status).toBe("blocked");
+    expect(dependencyReview?.status).toBe("pass");
     expect(dependencyReview?.fixAvailable).toBe(false);
+    expect(dependencyReview?.details).toContain("does not require GitHub Advanced Security");
     expect(report.detected.dependencyReviewCapability).toBe("unknown");
   });
 
-  test("apply sets dependency-review variable when private repo has enabled code security", async () => {
+  test("apply does not set a dependency-review variable when code security is enabled", async () => {
     const { runner, calls } = fakeRunner({
       repo: {
         ...baseRepo,
@@ -420,11 +421,11 @@ describe("github policy", () => {
     const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
     const variable = calls.find((call) => call.args.join(" ") === "variable set ENABLE_DEPENDENCY_REVIEW --repo owner/repo --body true");
 
-    expect(variable).toBeDefined();
+    expect(variable).toBeUndefined();
     expect(report.appliedActions).toContainEqual(
       expect.objectContaining({
         id: "dependency_review",
-        status: "applied",
+        status: "skipped",
       }),
     );
   });
@@ -435,7 +436,7 @@ describe("github policy", () => {
     ["partially visible", { secret_scanning: { status: "enabled" } }, "unknown"],
     ["empty", {}, "unknown"],
     ["malformed", { advanced_security: { status: 42 } }, "unknown"],
-  ] as const)("does not enable dependency review when security settings are %s", async (_label, security_and_analysis, capability) => {
+  ] as const)("uses workflow auditing when security settings are %s", async (_label, security_and_analysis, capability) => {
     const { runner, calls } = fakeRunner({
       repo: { ...baseRepo, private: true, security_and_analysis }, variables: [],
     });
@@ -444,8 +445,8 @@ describe("github policy", () => {
     const check = report.checks.find((candidate) => candidate.id === "dependency_review");
 
     expect(report.detected.dependencyReviewCapability).toBe(capability);
-    expect(check).toEqual(expect.objectContaining({ status: "blocked", fixAvailable: false }));
-    expect(check?.actual).toEqual(expect.objectContaining({ capability, securityAndAnalysis: security_and_analysis }));
+    expect(check).toEqual(expect.objectContaining({ status: "pass", fixAvailable: false }));
+    expect(check?.actual).toEqual({ workflowManaged: true });
     expect(calls.some((call) => call.args[0] === "variable" && call.args[1] === "set")).toBe(false);
   });
 
@@ -466,12 +467,12 @@ describe("github policy", () => {
 
     expect(calls.some((call) => call.args[0] === "variable" && call.args[1] === "set")).toBe(false);
     expect(report.checks).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: "dependency_review", status: "blocked", fixAvailable: false }),
+      expect.objectContaining({ id: "dependency_review", status: "pass", fixAvailable: false }),
       expect.objectContaining({ id: "dokku_host", status: "blocked", fixAvailable: false }),
       expect.objectContaining({ id: "dokku_app", status: "blocked", fixAvailable: false }),
     ]));
     expect(report.plannedActions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: "dependency_review", status: "blocked" }),
+      expect.objectContaining({ id: "dependency_review", status: "skipped" }),
       expect.objectContaining({ id: "dokku_host", status: "blocked" }),
     ]));
     expect(JSON.stringify(report)).toMatch(/variable inspection|variable list|repository variables/i);

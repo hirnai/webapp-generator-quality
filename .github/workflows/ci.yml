@@ -119,6 +119,10 @@ jobs:
       # END managed source file limit
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.25'
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

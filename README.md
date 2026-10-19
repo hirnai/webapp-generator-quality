@@ -17,7 +17,7 @@ All commands emit structured JSON for future UI consumption.
 ## Profiles
 
 - `minimal`: CI, source file line limit workflow, Dependabot, PR template
-- `standard`: `minimal` plus dependency review, Claude review docs, `SECURITY.md`, and `CODEOWNERS`
+- `standard`: `minimal` plus dependency audit, Claude review docs, `SECURITY.md`, and `CODEOWNERS`
 - `secure`: `standard` plus manual recommendations for CodeQL, secret scanning, and rulesets
 
 Apply creates missing files and preserves existing custom files. Managed workflows
@@ -65,7 +65,7 @@ These commands have separate responsibilities: `quality apply --deploy dokku` on
 
 - `.github/workflows/ci.yml`
 - `.github/dependabot.yml`
-- `.github/workflows/dependency-review.yml`
+- `.github/workflows/dependency-review.yml` (package-manager audit; no GitHub Advanced Security required)
 - `.github/pull_request_template.md`
 - `CLAUDE.md`
 - `REVIEW.md`
@@ -100,6 +100,12 @@ names such as `ci`, configure that actual status manually instead. App-bound leg
 requirements need manual migration; failed cleanup is reported as blocked. GitHub plan or permission restrictions
 are reported as blocked. An existing managed Dokku deployment automatically follows the workflow rename
 from `CI` to `Code Quality`. Custom deployment triggers need manual review.
+
+The generated dependency audit runs on pull requests and default-branch pushes and
+fails for moderate-or-higher advisories using the repository's package manager. It
+does not rely on GitHub Advanced Security, so it also works for private repositories.
+Branch protection and rulesets remain external GitHub plan and administration
+controls; generating this workflow does not enable or claim to enable them.
 
 ## Development
 

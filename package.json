@@ -7,12 +7,12 @@
   "packageManager": "bun@1.3.6",
   "scripts": {
     "check:file-lines": "bun run scripts/check-file-lines.ts",
-    "lint:workflows": "github-actionlint -shellcheck= -pyflakes=",
+    "lint:workflows": "go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=",
+    "audit": "bun audit --audit-level=moderate",
     "check": "bun run check:file-lines && bunx tsc --noEmit && bun run lint:workflows && bun test"
   },
   "devDependencies": {
-    "@types/bun": "latest",
-    "github-actionlint": "1.7.12"
+    "@types/bun": "latest"
   },
   "peerDependencies": {
     "typescript": "^5"

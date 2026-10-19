@@ -63,7 +63,7 @@ const STANDARD_FILES: DesiredFile[] = [
   ...MINIMAL_FILES,
   {
     path: ".github/workflows/dependency-review.yml",
-    title: "Dependency review workflow",
+    title: "Dependency audit workflow",
     checkId: "dependency_review",
     render: renderDependencyReviewWorkflow,
   },

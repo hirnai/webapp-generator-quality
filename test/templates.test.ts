@@ -73,13 +73,30 @@ describe("templates", () => {
     expect(dependabot).toContain("package-ecosystem: docker");
   });
 
-  test("renders gated dependency review workflow for private repos", () => {
-    const workflow = renderDependencyReviewWorkflow();
+  test("renders a Bun dependency audit that works for private repos", () => {
+    const workflow = renderDependencyReviewWorkflow(baseDetected);
 
-    expect(workflow).toContain("name: dependency-review");
-    expect(workflow).toContain("vars.ENABLE_DEPENDENCY_REVIEW == 'true'");
+    expect(workflow).toContain("name: dependency-audit");
+    expect(workflow).toContain("push:");
+    expect(workflow).toContain("      - 'main'");
     expect(workflow).toContain("uses: actions/checkout@v7");
-    expect(workflow).toContain("uses: actions/dependency-review-action@v5");
+    expect(workflow).toContain("uses: oven-sh/setup-bun@v2");
+    expect(workflow).toContain("run: bun audit --audit-level=moderate");
+    expect(workflow).not.toContain("dependency-review-action");
+  });
+
+  test.each([
+    ["npm", "npm audit --audit-level=moderate"],
+    ["pnpm", "pnpm audit --audit-level=moderate"],
+    ["yarn", "yarn npm audit --severity moderate"],
+  ] as const)("renders a moderate-or-higher %s dependency audit", (packageManager, command) => {
+    const workflow = renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager,
+      packageManagerSource: packageManager === "npm" ? "package-lock.json" : `${packageManager}-lock.yaml`,
+      packageManagerVersion: packageManager === "pnpm" ? "10.0.0" : undefined,
+    });
+    expect(workflow).toContain(`run: ${command}`);
   });
 
   test("renders Code Review workflow", () => {

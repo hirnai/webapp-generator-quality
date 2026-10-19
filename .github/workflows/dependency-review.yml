@@ -1,23 +1,24 @@
 # Managed by webapp-generator quality. Safe to regenerate.
-name: Dependency Review
+name: Dependency Audit
 
 on:
   pull_request:
+  push:
+    branches:
+      - 'main'
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
-  dependency-review:
-    name: dependency-review
-    if: ${{ !github.event.repository.private || vars.ENABLE_DEPENDENCY_REVIEW == 'true' }}
+  dependency-audit:
+    name: dependency-audit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Dependency Review
-        uses: actions/dependency-review-action@v5
-        with:
-          fail-on-severity: moderate
-          # deny-licenses: GPL-3.0, AGPL-3.0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+      - name: Audit dependencies
+        run: bun audit --audit-level=moderate

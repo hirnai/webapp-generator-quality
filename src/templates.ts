@@ -57,26 +57,33 @@ updates:
 ${ecosystems.join("")}`);
 }
 
-export function renderDependencyReviewWorkflow(): string {
-  return trimYaml(`name: Dependency Review
+export function renderDependencyReviewWorkflow(detected: DetectedStack): string {
+  if (detected.packageManagerVersionError) {
+    throw new Error(`Cannot render dependency audit: ${detected.packageManagerVersionError}`);
+  }
+  return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
+name: Dependency Audit
 
 on:
   pull_request:
+  push:
+    branches:
+      - ${yamlSingleQuoted(detected.defaultBranch)}
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
-  dependency-review:
-    name: dependency-review
-    if: \${{ !github.event.repository.private || vars.ENABLE_DEPENDENCY_REVIEW == 'true' }}
+  dependency-audit:
+    name: dependency-audit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Dependency Review
-        uses: actions/dependency-review-action@v5
+${setupSteps(detected)}
+      - name: Audit dependencies
+        run: ${auditCommand(detected.packageManager)}
 `);
 }
 
@@ -337,6 +344,13 @@ function runtimeVersionCommand(packageManager: PackageManager): string {
   if (packageManager === "pnpm") return "pnpm --version";
   if (packageManager === "yarn") return "yarn --version";
   return "npm --version";
+}
+
+function auditCommand(packageManager: PackageManager): string {
+  if (packageManager === "bun" || packageManager === "unknown") return "bun audit --audit-level=moderate";
+  if (packageManager === "pnpm") return "pnpm audit --audit-level=moderate";
+  if (packageManager === "yarn") return "yarn npm audit --severity moderate";
+  return "npm audit --audit-level=moderate";
 }
 
 function renderScriptStep(script: ScriptName, packageManager: PackageManager): string {

@@ -143,7 +143,7 @@ merge settings: ${merge}
 branch protection: ${branch}
 proposed protection changes: ${proposedChanges}
 claude secret: ${secret}
-dependency review: ${dependency}
+dependency audit: ${dependency}
 repository variable inspection: ${variableInspection}
 file line limit: ${fileLines}
 `;
@@ -165,7 +165,7 @@ function printHelp(): void {
 
 Profiles:
   minimal   CI + file line limit + Dependabot + PR template
-  standard  minimal + dependency review + Claude review docs + SECURITY/CODEOWNERS
+  standard  minimal + dependency audit + Claude review docs + SECURITY/CODEOWNERS
   secure    standard + manual CodeQL, secret scanning, and ruleset recommendations
 
 Deploy targets:
