@@ -306,6 +306,24 @@ async function planFileChanges(
       });
       continue;
     }
+    if (file.path === ".github/workflows/dependency-review.yml" && detected.packageManager === "unknown") {
+      changes.push({
+        path: file.path,
+        action: "manual",
+        status: "skipped",
+        details: "Dependency audit generation was skipped because no supported package manager or package manifest was detected.",
+      });
+      continue;
+    }
+    if (file.path === ".github/workflows/dependency-review.yml" && detected.packageManagerVersionError) {
+      changes.push({
+        path: file.path,
+        action: "manual",
+        status: "skipped",
+        details: `${detected.packageManagerVersionError} Dependency audit generation was skipped to avoid creating a workflow that cannot install pnpm.`,
+      });
+      continue;
+    }
     if (fileExists) {
       const drift = file.drift ? file.drift(existingContent, detected) : null;
       if (drift) {

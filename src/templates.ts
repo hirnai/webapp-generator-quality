@@ -58,6 +58,9 @@ ${ecosystems.join("")}`);
 }
 
 export function renderDependencyReviewWorkflow(detected: DetectedStack): string {
+  if (detected.packageManager === "unknown") {
+    throw new Error("Cannot render dependency audit: no supported package manager or package manifest was detected.");
+  }
   if (detected.packageManagerVersionError) {
     throw new Error(`Cannot render dependency audit: ${detected.packageManagerVersionError}`);
   }
@@ -69,6 +72,8 @@ on:
   push:
     branches:
       - ${yamlSingleQuoted(detected.defaultBranch)}
+  schedule:
+    - cron: '17 4 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -76,7 +81,8 @@ permissions:
 
 jobs:
   dependency-audit:
-    name: dependency-audit
+    # Keep this check name stable for repositories that already require it.
+    name: dependency-review
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

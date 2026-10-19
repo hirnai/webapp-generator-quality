@@ -19,6 +19,19 @@ const DRIFTED_CLAUDE_WORKFLOW = [
 ].join("\n");
 
 describe("planRepo", () => {
+  test("skips dependency audit generation when no package manifest is detected", async () => {
+    await withTempRepo(async (repoPath) => {
+      const report = await planRepo(repoPath, { profile: "standard", includeContent: true });
+      const auditChange = report.plannedFileChanges.find(
+        (change) => change.path === ".github/workflows/dependency-review.yml",
+      );
+
+      expect(auditChange).toMatchObject({ action: "manual", status: "skipped" });
+      expect(auditChange?.details).toContain("no supported package manager or package manifest");
+      expect(auditChange?.content).toBeUndefined();
+    });
+  });
+
   test("reports invalid pnpm metadata without planning a broken CI workflow", async () => {
     await withTempRepo(async (repoPath) => {
       await writeJson(join(repoPath, "package.json"), { packageManager: "pnpm@latest" });

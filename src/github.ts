@@ -1,5 +1,4 @@
 import type {
-  DependencyReviewCapability,
   GitHubPolicyAction,
   GitHubPolicyCheck,
   GitHubPolicyReport,
@@ -368,8 +367,6 @@ function buildReport(
   },
   deployTarget?: "dokku",
 ): GitHubPolicyReport {
-  const dependencyReviewCapability = inspectDependencyReviewCapability(state.repoSettings);
-
   return {
     repo,
     profile,
@@ -377,13 +374,11 @@ function buildReport(
       private: state.repoSettings.private,
       defaultBranch: state.repoSettings.default_branch,
       planSupportsBranchProtection: !state.branchProtectionBlocked,
-      dependencyReviewCapability,
       variableInspection: inspectionEvidence(state.variables),
     },
     checks: [
       mergeSettingsCheck(state.repoSettings),
       claudeSecretCheck(state.secretExists),
-      dependencyAuditCheck(),
       branchProtectionCheck(state.branchProtection, state.branchProtectionBlocked, state.branchProtectionError),
       fileLineLimitCheck(state.branchProtection, state.branchProtectionBlocked),
       ...(deployTarget === "dokku" ? dokkuChecks(state.variables, state.secretNames) : []),
@@ -476,45 +471,6 @@ function claudeSecretCheck(secretExists: boolean): GitHubPolicyCheck {
     actual: { exists: secretExists },
     fixAvailable: !secretExists,
   };
-}
-
-function dependencyAuditCheck(): GitHubPolicyCheck {
-  return {
-    id: "dependency_review",
-    title: "Dependency audit behavior",
-    status: "pass",
-    severity: "medium",
-    details: "Dependency auditing is enforced by the generated package-manager workflow and does not require GitHub Advanced Security.",
-    desired: { workflowAuditLevel: "moderate" },
-    actual: { workflowManaged: true },
-    fixAvailable: false,
-  };
-}
-
-function inspectDependencyReviewCapability(repoSettings: RepoSettings): DependencyReviewCapability {
-  if (repoSettings.private === false) return "supported";
-  if (repoSettings.private !== true) return "unknown";
-  const settings = repoSettings.security_and_analysis;
-  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return "unknown";
-  let malformed = false;
-  const entries = ["code_security", "advanced_security"].flatMap((key) => {
-    const value = (settings as Record<string, unknown>)[key];
-    if (value === undefined) return [];
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      malformed = true;
-      return [];
-    }
-    const status = (value as { status?: unknown }).status;
-    if (status !== "enabled" && status !== "disabled") {
-      malformed = true;
-      return [];
-    }
-    return [status];
-  });
-  if (entries.includes("enabled")) return "supported";
-  if (malformed) return "unknown";
-  if (entries.length > 0 && entries.every((status) => status === "disabled")) return "unsupported";
-  return "unknown";
 }
 
 function isVariableRecord(value: unknown): value is { name: string; value: string } {
@@ -733,7 +689,6 @@ function planActions(report: GitHubPolicyReport, env: NodeJS.ProcessEnv = proces
 function actionLabel(id: string): string {
   if (id === "repo_merge_settings") return "Patch repository merge settings";
   if (id === "claude_secret") return "Set Claude OAuth repository secret";
-  if (id === "dependency_review") return "Verify dependency audit workflow";
   if (id === "branch_protection") return "Configure default branch protection";
   if (id === "file_line_limit") return "Require Code Quality through the check status";
   if (id.startsWith("dokku_")) return `Configure ${id.toUpperCase()}`;

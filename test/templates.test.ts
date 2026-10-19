@@ -76,13 +76,36 @@ describe("templates", () => {
   test("renders a Bun dependency audit that works for private repos", () => {
     const workflow = renderDependencyReviewWorkflow(baseDetected);
 
-    expect(workflow).toContain("name: dependency-audit");
+    expect(workflow).toContain("name: dependency-review");
     expect(workflow).toContain("push:");
     expect(workflow).toContain("      - 'main'");
+    expect(workflow).toContain("schedule:");
     expect(workflow).toContain("uses: actions/checkout@v7");
     expect(workflow).toContain("uses: oven-sh/setup-bun@v2");
     expect(workflow).toContain("run: bun audit --audit-level=moderate");
     expect(workflow).not.toContain("dependency-review-action");
+  });
+
+  test("renders the detected non-main default branch for dependency audit pushes", () => {
+    const workflow = renderDependencyReviewWorkflow({ ...baseDetected, defaultBranch: "trunk" });
+    expect(workflow).toContain("      - 'trunk'");
+  });
+
+  test("rejects dependency audit generation without a package manager", () => {
+    expect(() => renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager: "unknown",
+      packageManagerSource: "none",
+      hasPackageJson: false,
+    })).toThrow("no supported package manager or package manifest");
+  });
+
+  test("rejects dependency audit workflows with unsupported package-manager version metadata", () => {
+    expect(() => renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager: "pnpm",
+      packageManagerVersionError: "packageManager must use an exact version.",
+    })).toThrow("Cannot render dependency audit: packageManager must use an exact version.");
   });
 
   test.each([

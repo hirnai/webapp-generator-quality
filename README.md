@@ -101,9 +101,14 @@ requirements need manual migration; failed cleanup is reported as blocked. GitHu
 are reported as blocked. An existing managed Dokku deployment automatically follows the workflow rename
 from `CI` to `Code Quality`. Custom deployment triggers need manual review.
 
-The generated dependency audit runs on pull requests and default-branch pushes and
+The generated dependency audit runs on pull requests, default-branch pushes, a weekly
+schedule, and manual dispatch. It checks production and development dependencies and
 fails for moderate-or-higher advisories using the repository's package manager. It
 does not rely on GitHub Advanced Security, so it also works for private repositories.
+The job continues to report the `dependency-review` status-check name so existing
+branch protection and rulesets do not require migration when the audit implementation
+is regenerated. Repositories with no supported package manifest skip generation and
+report the missing package-manager prerequisite for manual attention.
 Branch protection and rulesets remain external GitHub plan and administration
 controls; generating this workflow does not enable or claim to enable them.
 
@@ -113,6 +118,10 @@ controls; generating this workflow does not enable or claim to enable them.
 bun install
 bun run check
 ```
+
+Development and the full check suite require Go 1.25.1. Workflow linting runs
+`actionlint` from its Go module at the pinned `v1.7.12` tag; Go verifies downloaded
+module content using `go.sum`/the checksum database and caches it after the first run.
 
 Source files have a maximum of **1,000 lines**, including comments and blank lines.
 `bun run check:file-lines` checks JavaScript and TypeScript files (`.js`, `.jsx`,
