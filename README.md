@@ -17,7 +17,7 @@ All commands emit structured JSON for future UI consumption.
 ## Profiles
 
 - `minimal`: CI, source file line limit workflow, Dependabot, PR template
-- `standard`: `minimal` plus dependency review, Claude review docs, `SECURITY.md`, and `CODEOWNERS`
+- `standard`: `minimal` plus dependency audit, Claude review docs, `SECURITY.md`, and `CODEOWNERS`
 - `secure`: `standard` plus manual recommendations for CodeQL, secret scanning, and rulesets
 
 Apply creates missing files and preserves existing custom files. Managed workflows
@@ -65,7 +65,7 @@ These commands have separate responsibilities: `quality apply --deploy dokku` on
 
 - `.github/workflows/ci.yml`
 - `.github/dependabot.yml`
-- `.github/workflows/dependency-review.yml`
+- `.github/workflows/dependency-review.yml` (package-manager audit; no GitHub Advanced Security required)
 - `.github/pull_request_template.md`
 - `CLAUDE.md`
 - `REVIEW.md`
@@ -101,12 +101,31 @@ requirements need manual migration; failed cleanup is reported as blocked. GitHu
 are reported as blocked. An existing managed Dokku deployment automatically follows the workflow rename
 from `CI` to `Code Quality`. Custom deployment triggers need manual review.
 
+The generated dependency audit runs on pull requests, default-branch pushes, a weekly
+schedule, and manual dispatch. It checks production and development dependencies and
+fails for moderate-or-higher advisories using the repository's package manager. It
+does not rely on GitHub Advanced Security, so it also works for private repositories.
+Generated Bun audits require Bun 1.2.21 or newer because that release added severity
+filtering; an older version pinned in `packageManager` is reported for manual upgrade.
+The job continues to report the `dependency-review` status-check name so existing
+branch protection and rulesets do not require migration when the audit implementation
+is regenerated. Repositories with no supported package manifest skip generation and
+report the missing package-manager prerequisite for manual attention. Previously
+generated workflows that use `actions/dependency-review-action` are replaced on the
+next `quality apply`; custom dependency workflows are preserved.
+Branch protection and rulesets remain external GitHub plan and administration
+controls; generating this workflow does not enable or claim to enable them.
+
 ## Development
 
 ```bash
 bun install
 bun run check
 ```
+
+Development and the full check suite require Go 1.25.1. Workflow linting runs
+`actionlint` from its Go module at the pinned `v1.7.12` tag; Go verifies downloaded
+module content using `go.sum`/the checksum database and caches it after the first run.
 
 Source files have a maximum of **1,000 lines**, including comments and blank lines.
 `bun run check:file-lines` checks JavaScript and TypeScript files (`.js`, `.jsx`,

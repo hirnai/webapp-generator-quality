@@ -122,6 +122,34 @@ describe("applyRepo", () => {
     });
   });
 
+  test("replaces a legacy managed dependency-review workflow", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "dependency-review.yml"), [
+        "# Managed by webapp-generator quality. Safe to regenerate.",
+        "name: Dependency Review",
+        "jobs:",
+        "  dependency-review:",
+        "    steps:",
+        "      - uses: actions/dependency-review-action@v5",
+        "",
+      ].join("\n"), "utf8");
+      await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.3.6" });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      const report = await applyRepo(repoPath, "standard", false);
+      const workflow = await readFile(join(repoPath, ".github", "workflows", "dependency-review.yml"), "utf8");
+
+      expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+        path: ".github/workflows/dependency-review.yml",
+        action: "update",
+        status: "applied",
+      }));
+      expect(workflow).toContain("run: bun audit --audit-level=moderate");
+      expect(workflow).not.toContain("actions/dependency-review-action");
+    });
+  });
+
   test("apply creates opt-in Dokku CD workflow and manual deploy actions", async () => {
     await withTempRepo(async (repoPath) => {
       await writeJson(join(repoPath, "package.json"), {

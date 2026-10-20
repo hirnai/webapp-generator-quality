@@ -73,13 +73,88 @@ describe("templates", () => {
     expect(dependabot).toContain("package-ecosystem: docker");
   });
 
-  test("renders gated dependency review workflow for private repos", () => {
-    const workflow = renderDependencyReviewWorkflow();
+  test("renders a Bun dependency audit that works for private repos", () => {
+    const workflow = renderDependencyReviewWorkflow(baseDetected);
 
     expect(workflow).toContain("name: dependency-review");
-    expect(workflow).toContain("vars.ENABLE_DEPENDENCY_REVIEW == 'true'");
+    expect(workflow).toContain("push:");
+    expect(workflow).toContain("      - 'main'");
+    expect(workflow).toContain("schedule:");
     expect(workflow).toContain("uses: actions/checkout@v7");
-    expect(workflow).toContain("uses: actions/dependency-review-action@v5");
+    expect(workflow).toContain("uses: oven-sh/setup-bun@v2");
+    expect(workflow).toContain("run: bun audit --audit-level=moderate");
+    expect(workflow).not.toContain("dependency-review-action");
+  });
+
+  test("pins a supported Bun version for dependency auditing", () => {
+    const workflow = renderDependencyReviewWorkflow({ ...baseDetected, packageManagerVersion: "1.3.6" });
+    expect(workflow).toContain("bun-version: 1.3.6");
+  });
+
+  test("rejects Bun versions without audit severity filtering", () => {
+    expect(() => renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManagerVersion: "1.2.20",
+    })).toThrow("upgrade to Bun 1.2.21 or newer");
+  });
+
+  test("renders the detected non-main default branch for dependency audit pushes", () => {
+    const workflow = renderDependencyReviewWorkflow({ ...baseDetected, defaultBranch: "trunk" });
+    expect(workflow).toContain("      - 'trunk'");
+  });
+
+  test("rejects dependency audit generation without a package manager", () => {
+    expect(() => renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager: "unknown",
+      packageManagerSource: "none",
+      hasPackageJson: false,
+    })).toThrow("no supported package manager or package manifest");
+  });
+
+  test("rejects dependency audit workflows with unsupported package-manager version metadata", () => {
+    expect(() => renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager: "pnpm",
+      packageManagerVersionError: "packageManager must use an exact version.",
+    })).toThrow("Cannot render dependency audit: packageManager must use an exact version.");
+  });
+
+  test.each([
+    ["npm", "npm audit --audit-level=moderate"],
+    ["pnpm", "pnpm audit --audit-level=moderate"],
+    ["yarn", "yarn npm audit --severity moderate"],
+  ] as const)("renders a moderate-or-higher %s dependency audit", (packageManager, command) => {
+    const workflow = renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager,
+      packageManagerSource: packageManager === "npm" ? "package-lock.json" : `${packageManager}-lock.yaml`,
+      packageManagerVersion: packageManager === "pnpm" ? "10.0.0" : undefined,
+    });
+    expect(workflow).toContain(`run: ${command}`);
+  });
+
+  test("renders the Yarn Classic audit command for Yarn 1", () => {
+    const workflow = renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager: "yarn",
+      packageManagerSource: "package.json#packageManager",
+      packageManagerVersion: "1.22.22",
+    });
+
+    expect(workflow).toContain("run: yarn audit --level moderate");
+    expect(workflow).not.toContain("yarn npm audit");
+  });
+
+  test("renders the Yarn Classic audit command for a v1 lockfile", () => {
+    const workflow = renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager: "yarn",
+      packageManagerSource: "yarn.lock",
+      packageManagerVersion: "1",
+    });
+
+    expect(workflow).toContain("run: yarn audit --level moderate");
   });
 
   test("renders Code Review workflow", () => {

@@ -15,6 +15,7 @@ import {
   renderPullRequestTemplate,
   renderReviewMd,
   renderSecurityMd,
+  dependencyAuditCompatibilityError,
 } from "./templates";
 import type {
   DetectedStack,
@@ -63,9 +64,10 @@ const STANDARD_FILES: DesiredFile[] = [
   ...MINIMAL_FILES,
   {
     path: ".github/workflows/dependency-review.yml",
-    title: "Dependency review workflow",
+    title: "Dependency audit workflow",
     checkId: "dependency_review",
     render: renderDependencyReviewWorkflow,
+    drift: dependencyAuditWorkflowDrift,
   },
   {
     path: ".github/workflows/claude.yml",
@@ -100,6 +102,12 @@ const STANDARD_FILES: DesiredFile[] = [
     render: renderCodeowners,
   },
 ];
+
+function dependencyAuditWorkflowDrift(content: string): string | null {
+  return isManagedWorkflow(content) && content.includes("actions/dependency-review-action")
+    ? "The dependency workflow still uses dependency-review-action, which is unavailable for some private repositories."
+    : null;
+}
 
 const EDITORCONFIG_FILE: DesiredFile = {
   path: ".editorconfig",
@@ -297,6 +305,13 @@ async function planFileChanges(
     const filePath = repoFile(repoPath, file.path);
     const existingContent = await readText(filePath);
     const fileExists = existingContent !== null;
+    const legacyDependencyWorkflow = file.path === ".github/workflows/dependency-review.yml"
+      && existingContent?.includes("actions/dependency-review-action");
+    const legacyMigrationDetails = legacyDependencyWorkflow
+      ? isManagedWorkflow(existingContent ?? "")
+        ? " The existing managed dependency-review-action workflow remains until the package-manager prerequisite is fixed."
+        : " The existing custom dependency-review-action workflow is preserved and must be migrated manually."
+      : "";
     if (file.path === ".github/workflows/ci.yml" && detected.packageManagerVersionError) {
       changes.push({
         path: file.path,
@@ -305,6 +320,36 @@ async function planFileChanges(
         details: `${detected.packageManagerVersionError} CI generation was skipped to avoid creating a workflow that cannot install pnpm.`,
       });
       continue;
+    }
+    if (file.path === ".github/workflows/dependency-review.yml" && detected.packageManager === "unknown") {
+      changes.push({
+        path: file.path,
+        action: "manual",
+        status: "skipped",
+        details: `Dependency audit generation was skipped because no supported package manager or package manifest was detected.${legacyMigrationDetails}`,
+      });
+      continue;
+    }
+    if (file.path === ".github/workflows/dependency-review.yml" && detected.packageManagerVersionError) {
+      changes.push({
+        path: file.path,
+        action: "manual",
+        status: "skipped",
+        details: `${detected.packageManagerVersionError} Dependency audit generation was skipped to avoid creating a workflow that cannot install pnpm.${legacyMigrationDetails}`,
+      });
+      continue;
+    }
+    if (file.path === ".github/workflows/dependency-review.yml") {
+      const compatibilityError = dependencyAuditCompatibilityError(detected);
+      if (compatibilityError) {
+        changes.push({
+          path: file.path,
+          action: "manual",
+          status: "skipped",
+          details: `${compatibilityError} Dependency audit generation was skipped.${legacyMigrationDetails}`,
+        });
+        continue;
+      }
     }
     if (fileExists) {
       const drift = file.drift ? file.drift(existingContent, detected) : null;
@@ -330,7 +375,9 @@ async function planFileChanges(
         path: file.path,
         action: "preserve",
         status: "skipped",
-        details: "File already exists; v1 preserves existing content instead of merging riskily.",
+        details: legacyDependencyWorkflow
+          ? "Custom dependency-review-action workflow is preserved and must be migrated manually; its GitHub Advanced Security requirement may prevent it from running."
+          : "File already exists; v1 preserves existing content instead of merging riskily.",
       });
       continue;
     }

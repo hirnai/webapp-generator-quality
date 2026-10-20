@@ -57,26 +57,43 @@ updates:
 ${ecosystems.join("")}`);
 }
 
-export function renderDependencyReviewWorkflow(): string {
-  return trimYaml(`name: Dependency Review
+export function renderDependencyReviewWorkflow(detected: DetectedStack): string {
+  if (detected.packageManager === "unknown") {
+    throw new Error("Cannot render dependency audit: no supported package manager or package manifest was detected.");
+  }
+  if (detected.packageManagerVersionError) {
+    throw new Error(`Cannot render dependency audit: ${detected.packageManagerVersionError}`);
+  }
+  const compatibilityError = dependencyAuditCompatibilityError(detected);
+  if (compatibilityError) {
+    throw new Error(`Cannot render dependency audit: ${compatibilityError}`);
+  }
+  return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
+name: Dependency Audit
 
 on:
   pull_request:
+  push:
+    branches:
+      - ${yamlSingleQuoted(detected.defaultBranch)}
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
-  dependency-review:
+  dependency-audit:
+    # Keep this check name stable for repositories that already require it.
     name: dependency-review
-    if: \${{ !github.event.repository.private || vars.ENABLE_DEPENDENCY_REVIEW == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Dependency Review
-        uses: actions/dependency-review-action@v5
+${setupSteps(detected)}
+      - name: Audit dependencies
+        run: ${auditCommand(detected)}
 `);
 }
 
@@ -289,6 +306,7 @@ function setupSteps(detected: DetectedStack): string {
   if (packageManager === "bun" || packageManager === "unknown") {
     return `      - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+${detected.packageManagerVersion ? `        with:\n          bun-version: ${detected.packageManagerVersion}\n` : ""}
 `;
   }
 
@@ -325,6 +343,13 @@ function setupSteps(detected: DetectedStack): string {
 `;
 }
 
+export function dependencyAuditCompatibilityError(detected: DetectedStack): string | null {
+  if (detected.packageManager !== "bun" || !detected.packageManagerVersion) return null;
+  const [major = 0, minor = 0, patch = 0] = detected.packageManagerVersion.split(".", 3).map(Number);
+  if (major > 1 || major === 1 && (minor > 2 || minor === 2 && patch >= 21)) return null;
+  return `Bun ${detected.packageManagerVersion} does not support the required --audit-level option; upgrade to Bun 1.2.21 or newer.`;
+}
+
 function installCommand(packageManager: PackageManager): string {
   if (packageManager === "bun" || packageManager === "unknown") return "bun install --frozen-lockfile";
   if (packageManager === "pnpm") return "pnpm install --frozen-lockfile";
@@ -337,6 +362,18 @@ function runtimeVersionCommand(packageManager: PackageManager): string {
   if (packageManager === "pnpm") return "pnpm --version";
   if (packageManager === "yarn") return "yarn --version";
   return "npm --version";
+}
+
+function auditCommand(detected: DetectedStack): string {
+  const { packageManager } = detected;
+  if (packageManager === "bun" || packageManager === "unknown") return "bun audit --audit-level=moderate";
+  if (packageManager === "pnpm") return "pnpm audit --audit-level=moderate";
+  if (packageManager === "yarn") {
+    return detected.packageManagerVersion?.split(".", 1)[0] === "1"
+      ? "yarn audit --level moderate"
+      : "yarn npm audit --severity moderate";
+  }
+  return "npm audit --audit-level=moderate";
 }
 
 function renderScriptStep(script: ScriptName, packageManager: PackageManager): string {

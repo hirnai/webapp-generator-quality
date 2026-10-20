@@ -49,7 +49,7 @@ function actionlint(contents: string[]): void {
       return path;
     });
     const result = Bun.spawnSync([
-      "./node_modules/.bin/github-actionlint",
+      "go", "run", "github.com/rhysd/actionlint/cmd/actionlint@v1.7.12",
       "-shellcheck=",
       "-pyflakes=",
       ...paths,
@@ -119,7 +119,7 @@ test("generated workflow fixtures pass strict GitHub Actions validation", () => 
   actionlint([...repaired,
     renderCiWorkflow(detected),
     renderClaudeWorkflow(),
-    renderDependencyReviewWorkflow(),
+    renderDependencyReviewWorkflow(detected),
     renderDokkuDeployWorkflow(detected),
   ]);
-});
+}, 30_000);

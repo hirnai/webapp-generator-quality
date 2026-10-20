@@ -18,7 +18,77 @@ const DRIFTED_CLAUDE_WORKFLOW = [
   "",
 ].join("\n");
 
+const LEGACY_DEPENDENCY_WORKFLOW = [
+  "# Managed by webapp-generator quality. Safe to regenerate.",
+  "jobs:",
+  "  dependency-review:",
+  "    steps:",
+  "      - uses: actions/dependency-review-action@v5",
+  "",
+].join("\n");
+
 describe("planRepo", () => {
+  test("skips dependency audit generation when no package manifest is detected", async () => {
+    await withTempRepo(async (repoPath) => {
+      const report = await planRepo(repoPath, { profile: "standard", includeContent: true });
+      const auditChange = report.plannedFileChanges.find(
+        (change) => change.path === ".github/workflows/dependency-review.yml",
+      );
+
+      expect(auditChange).toMatchObject({ action: "manual", status: "skipped" });
+      expect(auditChange?.details).toContain("no supported package manager or package manifest");
+      expect(auditChange?.content).toBeUndefined();
+    });
+  });
+
+  test("warns when an unknown package manager blocks legacy workflow migration", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "dependency-review.yml"), LEGACY_DEPENDENCY_WORKFLOW);
+
+      const report = await planRepo(repoPath, { profile: "standard", includeContent: true });
+      const auditChange = report.plannedFileChanges.find(
+        (change) => change.path === ".github/workflows/dependency-review.yml",
+      );
+
+      expect(auditChange).toMatchObject({ action: "manual", status: "skipped" });
+      expect(auditChange?.details).toContain("existing managed dependency-review-action workflow remains");
+    });
+  });
+
+  test("warns when a custom legacy dependency workflow is preserved", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(
+        join(repoPath, ".github", "workflows", "dependency-review.yml"),
+        LEGACY_DEPENDENCY_WORKFLOW.replace(/^# Managed.*\n/, ""),
+      );
+      await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.3.6" });
+
+      const report = await planRepo(repoPath, { profile: "standard", includeContent: true });
+      const auditChange = report.plannedFileChanges.find(
+        (change) => change.path === ".github/workflows/dependency-review.yml",
+      );
+
+      expect(auditChange).toMatchObject({ action: "preserve", status: "skipped" });
+      expect(auditChange?.details).toContain("must be migrated manually");
+    });
+  });
+
+  test("skips dependency audit generation for an incompatible pinned Bun", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.2.20" });
+
+      const report = await planRepo(repoPath, { profile: "standard", includeContent: true });
+      const auditChange = report.plannedFileChanges.find(
+        (change) => change.path === ".github/workflows/dependency-review.yml",
+      );
+
+      expect(auditChange).toMatchObject({ action: "manual", status: "skipped" });
+      expect(auditChange?.details).toContain("upgrade to Bun 1.2.21 or newer");
+    });
+  });
+
   test("reports invalid pnpm metadata without planning a broken CI workflow", async () => {
     await withTempRepo(async (repoPath) => {
       await writeJson(join(repoPath, "package.json"), { packageManager: "pnpm@latest" });

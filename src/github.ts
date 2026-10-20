@@ -1,5 +1,4 @@
 import type {
-  DependencyReviewCapability,
   GitHubPolicyAction,
   GitHubPolicyCheck,
   GitHubPolicyReport,
@@ -86,7 +85,6 @@ const STANDARD_REPO_SETTINGS = {
 } as const;
 
 const SECRET_NAME = "CLAUDE_CODE_OAUTH_TOKEN";
-const DEPENDENCY_REVIEW_VARIABLE = "ENABLE_DEPENDENCY_REVIEW";
 const DOKKU_SECRET = "DOKKU_SSH_PRIVATE_KEY";
 const BRANCH_PROTECTION_UNSUPPORTED =
   "Upgrade to GitHub Pro or make this repository public to enable this feature.";
@@ -155,9 +153,6 @@ class GitHubPolicyClient {
         if (action.id === "repo_merge_settings") {
         await this.ghApi(["--method", "PATCH", `repos/${repo}`, ...repoSettingsFields()]);
         appliedActions.push({ ...action, status: "applied", details: "Repository merge settings updated." });
-        } else if (action.id === "dependency_review") {
-        await this.runGh(["variable", "set", DEPENDENCY_REVIEW_VARIABLE, "--repo", repo, "--body", "true"]);
-        appliedActions.push({ ...action, status: "applied", details: "Repository variable set to true." });
         } else if (action.id === "claude_secret") {
         const envName = options.claudeTokenEnv;
         const token = envName ? this.env[envName] : undefined;
@@ -309,9 +304,7 @@ class GitHubPolicyClient {
       }
       return {
         status: "success",
-        value: new Set(variables.flatMap((variable) =>
-          variable.name && (variable.name !== DEPENDENCY_REVIEW_VARIABLE || variable.value === "true") ? [variable.name] : [],
-        )),
+        value: new Set(variables.flatMap((variable) => variable.name ? [variable.name] : [])),
       };
     } catch (error) {
       return { status: "unknown", error: error instanceof Error ? error.message : String(error) };
@@ -374,8 +367,6 @@ function buildReport(
   },
   deployTarget?: "dokku",
 ): GitHubPolicyReport {
-  const dependencyReviewCapability = inspectDependencyReviewCapability(state.repoSettings);
-
   return {
     repo,
     profile,
@@ -383,18 +374,11 @@ function buildReport(
       private: state.repoSettings.private,
       defaultBranch: state.repoSettings.default_branch,
       planSupportsBranchProtection: !state.branchProtectionBlocked,
-      dependencyReviewCapability,
       variableInspection: inspectionEvidence(state.variables),
     },
     checks: [
       mergeSettingsCheck(state.repoSettings),
       claudeSecretCheck(state.secretExists),
-      dependencyReviewCheck(
-        Boolean(state.repoSettings.private),
-        dependencyReviewCapability,
-        state.repoSettings.security_and_analysis,
-        state.variables,
-      ),
       branchProtectionCheck(state.branchProtection, state.branchProtectionBlocked, state.branchProtectionError),
       fileLineLimitCheck(state.branchProtection, state.branchProtectionBlocked),
       ...(deployTarget === "dokku" ? dokkuChecks(state.variables, state.secretNames) : []),
@@ -487,81 +471,6 @@ function claudeSecretCheck(secretExists: boolean): GitHubPolicyCheck {
     actual: { exists: secretExists },
     fixAvailable: !secretExists,
   };
-}
-
-function dependencyReviewCheck(
-  isPrivate: boolean,
-  capability: DependencyReviewCapability,
-  securityAndAnalysis: unknown,
-  variableInspection: Inspection<Set<string>>,
-): GitHubPolicyCheck {
-  const variableSet = variableInspection.status === "success"
-    ? variableInspection.value.has(DEPENDENCY_REVIEW_VARIABLE)
-    : undefined;
-  if (isPrivate && capability !== "supported") {
-    return {
-      id: "dependency_review",
-      title: "Dependency review behavior",
-      status: "blocked",
-      severity: "medium",
-      details: capability === "unsupported"
-        ? "Dependency review is disabled for this private repository; enable GitHub Code Security or GitHub Advanced Security before enabling the workflow."
-        : "Dependency review capability could not be proven from visible GitHub security settings; verify the repository plan and security configuration manually.",
-      desired: { repositoryVariable: { ENABLE_DEPENDENCY_REVIEW: true } },
-      actual: { capability, securityAndAnalysis, repositoryVariableSet: variableSet ?? "unknown", variableInspection: inspectionEvidence(variableInspection) },
-      fixAvailable: false,
-    };
-  }
-
-  if (isPrivate && variableInspection.status === "unknown") {
-    return {
-      id: "dependency_review", title: "Dependency review behavior", status: "blocked", severity: "medium",
-      details: `Dependency review is supported, but the enablement variable could not be verified: ${variableInspection.error}`,
-      desired: { repositoryVariable: { ENABLE_DEPENDENCY_REVIEW: true } },
-      actual: { capability, securityAndAnalysis, repositoryVariableSet: "unknown", variableInspection: inspectionEvidence(variableInspection) }, fixAvailable: false,
-    };
-  }
-
-  return {
-    id: "dependency_review",
-    title: "Dependency review behavior",
-    status: isPrivate && !variableSet ? "missing" : "pass",
-    severity: "medium",
-    details: isPrivate
-      ? variableSet
-        ? "Private repository dependency review variable is enabled."
-        : "Private repository supports dependency review; set ENABLE_DEPENDENCY_REVIEW=true."
-      : "Public repository supports dependency review.",
-    desired: isPrivate ? { repositoryVariable: { ENABLE_DEPENDENCY_REVIEW: true } } : { publicRepository: true },
-    actual: { capability, securityAndAnalysis, repositoryVariableSet: variableSet ?? false, variableInspection: inspectionEvidence(variableInspection) },
-    fixAvailable: isPrivate && !variableSet,
-  };
-}
-
-function inspectDependencyReviewCapability(repoSettings: RepoSettings): DependencyReviewCapability {
-  if (repoSettings.private === false) return "supported";
-  if (repoSettings.private !== true) return "unknown";
-  const settings = repoSettings.security_and_analysis;
-  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return "unknown";
-  let malformed = false;
-  const entries = ["code_security", "advanced_security"].flatMap((key) => {
-    const value = (settings as Record<string, unknown>)[key];
-    if (value === undefined) return [];
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      malformed = true;
-      return [];
-    }
-    const status = (value as { status?: unknown }).status;
-    if (status !== "enabled" && status !== "disabled") {
-      malformed = true;
-      return [];
-    }
-    return [status];
-  });
-  if (entries.includes("enabled")) return "supported";
-  if (malformed) return "unknown";
-  if (entries.length > 0 && entries.every((status) => status === "disabled")) return "unsupported";
-  return "unknown";
 }
 
 function isVariableRecord(value: unknown): value is { name: string; value: string } {
@@ -780,7 +689,6 @@ function planActions(report: GitHubPolicyReport, env: NodeJS.ProcessEnv = proces
 function actionLabel(id: string): string {
   if (id === "repo_merge_settings") return "Patch repository merge settings";
   if (id === "claude_secret") return "Set Claude OAuth repository secret";
-  if (id === "dependency_review") return "Set dependency review repository variable";
   if (id === "branch_protection") return "Configure default branch protection";
   if (id === "file_line_limit") return "Require Code Quality through the check status";
   if (id.startsWith("dokku_")) return `Configure ${id.toUpperCase()}`;
