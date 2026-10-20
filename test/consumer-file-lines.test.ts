@@ -23,7 +23,8 @@ describe("unified code quality", () => {
   ])("%s integrates a working guard for %s", async (profile, manager) => {
     await withTempRepo(async (repoPath) => {
       execFileSync("git", ["init", "-q"], { cwd: repoPath });
-      await writeJson(join(repoPath, "package.json"), { packageManager: `${manager}@1.0.0` });
+      const version = manager === "bun" ? "1.2.21" : "1.0.0";
+      await writeJson(join(repoPath, "package.json"), { packageManager: `${manager}@${version}` });
       await applyRepo(repoPath, profile as Profile, false);
       const content = await readFile(join(repoPath, ".github/workflows/ci.yml"), "utf8");
       expect(content).toContain("name: Code Quality");

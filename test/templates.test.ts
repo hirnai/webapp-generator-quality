@@ -86,6 +86,18 @@ describe("templates", () => {
     expect(workflow).not.toContain("dependency-review-action");
   });
 
+  test("pins a supported Bun version for dependency auditing", () => {
+    const workflow = renderDependencyReviewWorkflow({ ...baseDetected, packageManagerVersion: "1.3.6" });
+    expect(workflow).toContain("bun-version: 1.3.6");
+  });
+
+  test("rejects Bun versions without audit severity filtering", () => {
+    expect(() => renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManagerVersion: "1.2.20",
+    })).toThrow("upgrade to Bun 1.2.21 or newer");
+  });
+
   test("renders the detected non-main default branch for dependency audit pushes", () => {
     const workflow = renderDependencyReviewWorkflow({ ...baseDetected, defaultBranch: "trunk" });
     expect(workflow).toContain("      - 'trunk'");

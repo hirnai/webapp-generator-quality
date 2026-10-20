@@ -64,6 +64,10 @@ export function renderDependencyReviewWorkflow(detected: DetectedStack): string 
   if (detected.packageManagerVersionError) {
     throw new Error(`Cannot render dependency audit: ${detected.packageManagerVersionError}`);
   }
+  const compatibilityError = dependencyAuditCompatibilityError(detected);
+  if (compatibilityError) {
+    throw new Error(`Cannot render dependency audit: ${compatibilityError}`);
+  }
   return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
 name: Dependency Audit
 
@@ -302,6 +306,7 @@ function setupSteps(detected: DetectedStack): string {
   if (packageManager === "bun" || packageManager === "unknown") {
     return `      - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+${detected.packageManagerVersion ? `        with:\n          bun-version: ${detected.packageManagerVersion}\n` : ""}
 `;
   }
 
@@ -336,6 +341,13 @@ function setupSteps(detected: DetectedStack): string {
           node-version: 22
           cache: npm
 `;
+}
+
+export function dependencyAuditCompatibilityError(detected: DetectedStack): string | null {
+  if (detected.packageManager !== "bun" || !detected.packageManagerVersion) return null;
+  const [major = 0, minor = 0, patch = 0] = detected.packageManagerVersion.split(".", 3).map(Number);
+  if (major > 1 || major === 1 && (minor > 2 || minor === 2 && patch >= 21)) return null;
+  return `Bun ${detected.packageManagerVersion} does not support the required --audit-level option; upgrade to Bun 1.2.21 or newer.`;
 }
 
 function installCommand(packageManager: PackageManager): string {

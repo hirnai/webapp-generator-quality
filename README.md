@@ -105,6 +105,8 @@ The generated dependency audit runs on pull requests, default-branch pushes, a w
 schedule, and manual dispatch. It checks production and development dependencies and
 fails for moderate-or-higher advisories using the repository's package manager. It
 does not rely on GitHub Advanced Security, so it also works for private repositories.
+Generated Bun audits require Bun 1.2.21 or newer because that release added severity
+filtering; an older version pinned in `packageManager` is reported for manual upgrade.
 The job continues to report the `dependency-review` status-check name so existing
 branch protection and rulesets do not require migration when the audit implementation
 is regenerated. Repositories with no supported package manifest skip generation and
