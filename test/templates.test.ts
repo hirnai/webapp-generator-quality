@@ -122,6 +122,29 @@ describe("templates", () => {
     expect(workflow).toContain(`run: ${command}`);
   });
 
+  test("renders the Yarn Classic audit command for Yarn 1", () => {
+    const workflow = renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager: "yarn",
+      packageManagerSource: "package.json#packageManager",
+      packageManagerVersion: "1.22.22",
+    });
+
+    expect(workflow).toContain("run: yarn audit --level moderate");
+    expect(workflow).not.toContain("yarn npm audit");
+  });
+
+  test("renders the Yarn Classic audit command for a v1 lockfile", () => {
+    const workflow = renderDependencyReviewWorkflow({
+      ...baseDetected,
+      packageManager: "yarn",
+      packageManagerSource: "yarn.lock",
+      packageManagerVersion: "1",
+    });
+
+    expect(workflow).toContain("run: yarn audit --level moderate");
+  });
+
   test("renders Code Review workflow", () => {
     const workflow = renderClaudeWorkflow();
 

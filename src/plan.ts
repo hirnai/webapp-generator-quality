@@ -66,6 +66,7 @@ const STANDARD_FILES: DesiredFile[] = [
     title: "Dependency audit workflow",
     checkId: "dependency_review",
     render: renderDependencyReviewWorkflow,
+    drift: dependencyAuditWorkflowDrift,
   },
   {
     path: ".github/workflows/claude.yml",
@@ -100,6 +101,12 @@ const STANDARD_FILES: DesiredFile[] = [
     render: renderCodeowners,
   },
 ];
+
+function dependencyAuditWorkflowDrift(content: string): string | null {
+  return isManagedWorkflow(content) && content.includes("actions/dependency-review-action")
+    ? "The dependency workflow still uses dependency-review-action, which is unavailable for some private repositories."
+    : null;
+}
 
 const EDITORCONFIG_FILE: DesiredFile = {
   path: ".editorconfig",

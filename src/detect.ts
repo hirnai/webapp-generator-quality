@@ -123,7 +123,13 @@ async function detectPackageManager(
     const name = separator === -1 ? packageManagerField : packageManagerField.slice(0, separator);
     const version = separator === -1 ? "" : packageManagerField.slice(separator + 1);
     if (isPackageManager(name)) {
-      if (name !== "pnpm") return { name, source: "package.json#packageManager" };
+      if (name !== "pnpm") {
+        return {
+          name,
+          source: "package.json#packageManager",
+          ...(isExactVersion(version) ? { version } : {}),
+        };
+      }
       if (isExactVersion(version)) {
         return { name, source: "package.json#packageManager", version };
       }
@@ -146,6 +152,12 @@ async function detectPackageManager(
 
   for (const [lockfile, name] of lockfiles) {
     if (await exists(join(repoPath, lockfile))) {
+      if (name === "yarn") {
+        const yarnLock = await readText(join(repoPath, lockfile));
+        return /^# yarn lockfile v1\s*$/m.test(yarnLock ?? "")
+          ? { name, source: lockfile, version: "1" }
+          : { name, source: lockfile };
+      }
       return name === "pnpm"
         ? { name, source: lockfile, version: "10" }
         : { name, source: lockfile };

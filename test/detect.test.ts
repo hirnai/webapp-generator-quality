@@ -48,6 +48,18 @@ describe("detectRepo", () => {
     });
   });
 
+  test("detects Yarn Classic from its lockfile header", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), {});
+      await writeFile(join(repoPath, "yarn.lock"), "# yarn lockfile v1\n", "utf8");
+
+      const detected = await detectRepo(repoPath);
+
+      expect(detected.packageManager).toBe("yarn");
+      expect(detected.packageManagerVersion).toBe("1");
+    });
+  });
+
   test.each([
     "pnpm",
     "pnpm@latest",

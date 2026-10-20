@@ -108,7 +108,9 @@ does not rely on GitHub Advanced Security, so it also works for private reposito
 The job continues to report the `dependency-review` status-check name so existing
 branch protection and rulesets do not require migration when the audit implementation
 is regenerated. Repositories with no supported package manifest skip generation and
-report the missing package-manager prerequisite for manual attention.
+report the missing package-manager prerequisite for manual attention. Previously
+generated workflows that use `actions/dependency-review-action` are replaced on the
+next `quality apply`; custom dependency workflows are preserved.
 Branch protection and rulesets remain external GitHub plan and administration
 controls; generating this workflow does not enable or claim to enable them.
 

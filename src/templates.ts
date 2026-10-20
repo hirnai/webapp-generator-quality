@@ -89,7 +89,7 @@ jobs:
         uses: actions/checkout@v7
 ${setupSteps(detected)}
       - name: Audit dependencies
-        run: ${auditCommand(detected.packageManager)}
+        run: ${auditCommand(detected)}
 `);
 }
 
@@ -352,10 +352,15 @@ function runtimeVersionCommand(packageManager: PackageManager): string {
   return "npm --version";
 }
 
-function auditCommand(packageManager: PackageManager): string {
+function auditCommand(detected: DetectedStack): string {
+  const { packageManager } = detected;
   if (packageManager === "bun" || packageManager === "unknown") return "bun audit --audit-level=moderate";
   if (packageManager === "pnpm") return "pnpm audit --audit-level=moderate";
-  if (packageManager === "yarn") return "yarn npm audit --severity moderate";
+  if (packageManager === "yarn") {
+    return detected.packageManagerVersion?.split(".", 1)[0] === "1"
+      ? "yarn audit --level moderate"
+      : "yarn npm audit --severity moderate";
+  }
   return "npm audit --audit-level=moderate";
 }
 
