@@ -15,7 +15,7 @@ export function renderFileLinesSteps(): string {
   return `      - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - name: Enforce 1,000 lines per source file
         shell: bash
         working-directory: \${{ github.workspace }}
