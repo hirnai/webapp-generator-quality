@@ -23,7 +23,7 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
     const gh = typeof githubClient === "function"
       ? new GitHubClient({ cwd: resolve(repoPath), executor: async request => {
           try { return { stdout: JSON.stringify(githubClient(request.args)), stderr: "", exitCode: 0 }; }
-          catch (error) { return { stdout: "", stderr: error instanceof Error ? error.message : String(error), exitCode: 1 }; }
+          catch (error) { return { stdout: "", stderr: errorDetail(error), exitCode: 1 }; }
         } })
       : githubClient ?? new GitHubClient({ cwd: resolve(repoPath) });
     const metadata = await gh.json(["repo", "view", "--json", "nameWithOwner"], "repository metadata", isRecord);
@@ -66,4 +66,9 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
 
 function isNamedSetting(value: unknown): value is NamedSetting {
   return isRecord(value) && typeof value.name === "string" && (value.value === undefined || typeof value.value === "string");
+}
+
+function errorDetail(error: unknown): string {
+  if (isRecord(error) && typeof error.stderr === "string") return error.stderr;
+  return error instanceof Error ? error.message : String(error);
 }

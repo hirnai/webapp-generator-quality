@@ -30,7 +30,7 @@ export async function inspectHybridPrerequisite(repoPath: string, githubClient?:
     // Only retrieve metadata, never a credential value. Missing permission fails closed.
     const secret = await client.apiJson([`repos/${fullName}/actions/secrets/CLAUDE_CODE_OAUTH_TOKEN`], "secret metadata", isRecord);
     if (secret.name !== "CLAUDE_CODE_OAUTH_TOKEN") return {};
-    const revision = (await client.command("git", ["rev-parse", "HEAD"], { cwd: resolve(import.meta.dir, "..") })).stdout.trim();
+    const revision = (await client.command("git", ["rev-parse", "HEAD"], { cwd: resolve(import.meta.dir, ".."), operation: "git revision inspection" })).stdout.trim();
     if (!/^[a-f0-9]{40}$/.test(revision)) return {};
     return {
       repository: { fullName, defaultBranch, defaultBranchSha: sha },

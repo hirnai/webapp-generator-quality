@@ -6,14 +6,14 @@ import type {
 } from "./types";
 import { FILE_LINES_CHECK } from "./file-lines-workflow";
 import { PartialApplyError } from "./errors";
-import { GitHubClient, githubError, isRecord, parseGitHubJson, type CommandResult } from "./github-client";
+import { GitHubClient, githubError, isRecord, parseGitHubJson, type CommandExecutor, type CommandResult } from "./github-client";
 
 export type { CommandResult } from "./github-client";
 
 export type CommandRunner = (
   command: string,
   args: string[],
-  options?: { stdin?: string; env?: Record<string, string> },
+  options?: { stdin?: string; env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number; signal?: AbortSignal },
 ) => Promise<CommandResult>;
 
 export type GitHubApplyOptions = {
@@ -26,6 +26,7 @@ export type GitHubApplyOptions = {
   client?: GitHubClient;
   cwd?: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
 };
 
 export type GitHubPolicyOptions = {
@@ -36,6 +37,7 @@ export type GitHubPolicyOptions = {
   client?: GitHubClient;
   cwd?: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
 };
 
 type RepoSettings = {
@@ -274,7 +276,7 @@ class GitHubPolicyClient {
     variables: Inspection<Set<string>>;
     secretNames: Set<string>;
   }> {
-    const repoSettings = parseJson<RepoSettings>((await this.ghApi([`repos/${repo}`])).stdout, "repository settings", isRecord);
+    const repoSettings = parseGitHubJson((await this.ghApi([`repos/${repo}`])).stdout, "repository settings", isRepoSettings);
     const secretNames = await this.secretNames(repo);
     const secretExists = secretNames.has(SECRET_NAME);
     const branchProtection = await this.branchProtection(repo, repoSettings.default_branch);
@@ -293,7 +295,7 @@ class GitHubPolicyClient {
 
   private async secretNames(repo: string): Promise<Set<string>> {
     const result = await this.runGh(["secret", "list", "--repo", repo, "--json", "name"]);
-    const secrets = parseJson<Array<{ name?: string }>>(result.stdout, "repository secrets", (value): value is Array<{ name?: string }> =>
+    const secrets = parseGitHubJson<Array<{ name?: string }>>(result.stdout, "repository secrets", (value): value is Array<{ name?: string }> =>
       Array.isArray(value) && value.every(secret => isRecord(secret) && (secret.name === undefined || typeof secret.name === "string")));
     return new Set(secrets.flatMap((secret) => secret.name ? [secret.name] : []));
   }
@@ -304,7 +306,7 @@ class GitHubPolicyClient {
       return { status: "unknown", error: commandError("gh variable list", result).message };
     }
     try {
-      const variables = parseJson<Array<{ name: string; value: string }>>(result.stdout, "repository variables", (value): value is Array<{ name: string; value: string }> =>
+      const variables = parseGitHubJson<Array<{ name: string; value: string }>>(result.stdout, "repository variables", (value): value is Array<{ name: string; value: string }> =>
         Array.isArray(value) && value.every(isVariableRecord));
       return {
         status: "success",
@@ -326,7 +328,7 @@ class GitHubPolicyClient {
       false,
     );
     if (result.exitCode === 0) {
-      return { value: parseJson<BranchProtection>(result.stdout, "branch protection", isRecord), blocked: false };
+      return { value: parseGitHubJson(result.stdout, "branch protection", isBranchProtection), blocked: false };
     }
     if (isBranchProtectionUnsupported(result.stderr) || isHttpStatus(result.stderr, 403)) {
       return { value: null, blocked: true, error: result.stderr };
@@ -700,19 +702,34 @@ function branchProtectionBlockedDetails(errorText: string): string {
   return "Branch protection could not be inspected or applied automatically; configure it manually in GitHub.";
 }
 
-function parseJson<T>(text: string, label: string, validate: (value: unknown) => value is T): T {
-  return parseGitHubJson(text, label, validate);
-}
-
 function commandError(command: string, result: CommandResult): Error {
   return githubError(command, result);
 }
 
 function policyClient(options: GitHubPolicyOptions): GitHubClient {
   if (options.client) return options.client;
-  const executor = options.runner ? async (request: Parameters<import("./github-client").CommandExecutor>[0]) =>
-    options.runner!(request.command, request.args, { stdin: request.stdin, env: request.env as Record<string, string> }) : undefined;
-  return new GitHubClient({ cwd: options.cwd ?? process.cwd(), env: options.env, signal: options.signal, executor });
+  const executor: CommandExecutor | undefined = options.runner ? request =>
+    options.runner!(request.command, request.args, {
+      stdin: request.stdin, env: request.env, cwd: request.cwd, timeoutMs: request.timeoutMs, signal: request.signal,
+    }) : undefined;
+  return new GitHubClient({ cwd: options.cwd ?? process.cwd(), env: options.env, signal: options.signal, timeoutMs: options.timeoutMs, executor });
+}
+
+function isRepoSettings(value: unknown): value is RepoSettings {
+  return isRecord(value)
+    && typeof value.default_branch === "string"
+    && (value.private === undefined || typeof value.private === "boolean")
+    && Object.keys(STANDARD_REPO_SETTINGS).every(key => value[key] === undefined || typeof value[key] === "boolean");
+}
+
+function isBranchProtection(value: unknown): value is BranchProtection {
+  if (!isRecord(value)) return false;
+  const status = value.required_status_checks;
+  if (status !== undefined && status !== null && (!isRecord(status)
+    || (status.strict !== undefined && typeof status.strict !== "boolean")
+    || (status.contexts !== undefined && (!Array.isArray(status.contexts) || status.contexts.some(item => typeof item !== "string")))
+    || (status.checks !== undefined && (!Array.isArray(status.checks) || status.checks.some(item => !isRecord(item) || (item.context !== undefined && typeof item.context !== "string")))))) return false;
+  return true;
 }
 
 function isHttpStatus(value: string, status: number): boolean {

@@ -89,9 +89,9 @@ export class GitHubClient {
     return value.flatMap(page => (page as Record<string, unknown>)[label] as T[]);
   }
 
-  async command(command: string, args: string[], options: { cwd?: string } = {}): Promise<CommandResult> {
+  async command(command: string, args: string[], options: { cwd?: string; operation?: string } = {}): Promise<CommandResult> {
     const result = await this.executor({ command, args, cwd: options.cwd ?? this.cwd, env: this.env, timeoutMs: this.timeoutMs, signal: this.signal });
-    if (result.exitCode !== 0) throw githubError(`${command} ${args.join(" ")}`, result);
+    if (result.exitCode !== 0) throw githubError(options.operation ?? command, result);
     return result;
   }
 }
@@ -111,8 +111,8 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function githubError(operation: string, result: CommandResult): GitHubClientError {
   const detail = sanitize([result.stderr, result.stdout].filter(Boolean).join("\n"));
-  const kind: GitHubErrorKind = /timed out/i.test(detail) ? "timeout"
-    : /cancelled|aborted/i.test(detail) ? "cancelled"
+  const kind: GitHubErrorKind = result.exitCode === 124 ? "timeout"
+    : result.exitCode === 130 ? "cancelled"
     : /HTTP 403|status code 403|Resource not accessible|Must have admin rights/.test(detail) ? "permission"
     : /Could not resolve host|Failed to connect/.test(detail) ? "network" : "command";
   const prefix = kind === "permission" ? "was denied by GitHub permissions" : kind === "network" ? "failed due to a network error" : "failed";
@@ -120,7 +120,7 @@ export function githubError(operation: string, result: CommandResult): GitHubCli
 }
 
 function sanitize(value: string): string {
-  return value.replace(/gh[spu]_[A-Za-z0-9_]+/g, "[redacted]").trim();
+  return value.replace(/(?:gh[opsu]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)/g, "[redacted]").trim();
 }
 
 export const executeCommand: CommandExecutor = async request => {
@@ -133,10 +133,14 @@ export const executeCommand: CommandExecutor = async request => {
   } catch (error) {
     return { stdout: "", stderr: error instanceof Error ? error.message : String(error), exitCode: 127 };
   }
-  if (request.stdin !== undefined && child.stdin && typeof child.stdin !== "number") { child.stdin.write(request.stdin); child.stdin.end(); }
+  if (request.stdin !== undefined && child.stdin && typeof child.stdin !== "number") {
+    child.stdin.write(request.stdin);
+    await child.stdin.flush();
+    child.stdin.end();
+  }
   let timedOut = false;
   let cancelled = false;
-  const kill = () => { cancelled = true; child.kill(); };
+  const kill = () => { if (!cancelled && !timedOut) { cancelled = true; child.kill(); } };
   request.signal?.addEventListener("abort", kill, { once: true });
   const timer = setTimeout(() => { timedOut = true; child.kill(); }, request.timeoutMs);
   try {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { GitHubClient, GitHubClientError, type CommandRequest } from "../src/github-client";
+import { executeCommand, GitHubClient, GitHubClientError, githubError, type CommandRequest } from "../src/github-client";
 
 describe("shared GitHub client", () => {
   test("passes explicit execution context and pagination to the injected executor", async () => {
@@ -50,6 +50,42 @@ describe("shared GitHub client", () => {
       expect((error as GitHubClientError).kind).toBe("permission");
       expect(String(error)).not.toContain("ghs_sensitive");
     }
+  });
+
+  test("classifies timeout and cancellation from executor exit codes", () => {
+    expect(githubError("gh api", { stdout: "", stderr: "HTTP 403 timed out", exitCode: 1 }).kind).toBe("permission");
+    expect(githubError("gh api", { stdout: "", stderr: "workflow run cancelled", exitCode: 1 }).kind).toBe("command");
+    expect(githubError("gh api", { stdout: "", stderr: "", exitCode: 124 }).kind).toBe("timeout");
+    expect(githubError("gh api", { stdout: "", stderr: "", exitCode: 130 }).kind).toBe("cancelled");
+  });
+
+  test("redacts all common GitHub token prefixes", () => {
+    const error = githubError("gh api", { stdout: "", stderr: "gho_secret github_pat_secret", exitCode: 1 });
+    expect(error.message).not.toContain("gho_secret");
+    expect(error.message).not.toContain("github_pat_secret");
+  });
+
+  test("reports preflight command and authentication failures", async () => {
+    const missing = new GitHubClient({ cwd: "/work", executor: async () => ({ stdout: "", stderr: "missing", exitCode: 127 }) });
+    await expect(missing.preflight()).rejects.toMatchObject({ kind: "command", operation: "gh --version" });
+
+    let call = 0;
+    const unauthenticated = new GitHubClient({ cwd: "/work", executor: async () =>
+      ++call === 1 ? { stdout: "gh version", stderr: "", exitCode: 0 } : { stdout: "", stderr: "denied", exitCode: 1 } });
+    await expect(unauthenticated.preflight()).rejects.toMatchObject({ kind: "auth", operation: "gh auth status" });
+  });
+
+  test("classifies network failures", () => {
+    expect(githubError("gh api", { stdout: "", stderr: "Could not resolve host: api.github.com", exitCode: 1 }).kind).toBe("network");
+  });
+
+  test("executeCommand bounds runtime and honors pre-cancellation", async () => {
+    const request = { command: process.execPath, args: ["-e", "await Bun.sleep(1000)"], cwd: process.cwd(), env: process.env, timeoutMs: 20 };
+    await expect(executeCommand(request)).resolves.toMatchObject({ exitCode: 124, stderr: "Command timed out." });
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(executeCommand({ ...request, signal: controller.signal })).resolves.toMatchObject({ exitCode: 130, stderr: "Command cancelled." });
   });
 });
 
