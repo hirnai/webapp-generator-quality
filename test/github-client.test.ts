@@ -2,6 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { executeCommand, GitHubClient, GitHubClientError, githubError, type CommandRequest } from "../src/github-client";
 
 describe("shared GitHub client", () => {
+  test("merges a partial environment with the process environment", async () => {
+    const client = new GitHubClient({ cwd: process.cwd(), env: { GITHUB_CLIENT_TEST_VALUE: "present" } });
+    const result = await client.command(process.execPath, [
+      "-e",
+      "console.log(JSON.stringify({ path: process.env.PATH, value: process.env.GITHUB_CLIENT_TEST_VALUE }))",
+    ]);
+
+    expect(JSON.parse(result.stdout)).toEqual({ path: process.env.PATH, value: "present" });
+  });
+
   test("passes explicit execution context and pagination to the injected executor", async () => {
     let request: CommandRequest | undefined;
     const controller = new AbortController();

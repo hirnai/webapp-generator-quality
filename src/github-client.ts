@@ -43,7 +43,7 @@ export class GitHubClient {
 
   constructor(options: GitHubClientOptions) {
     this.cwd = options.cwd;
-    this.env = { ...(options.env ?? process.env) };
+    this.env = { ...process.env, ...options.env };
     this.timeoutMs = options.timeoutMs ?? 15_000;
     this.signal = options.signal;
     this.executor = options.executor ?? executeCommand;
