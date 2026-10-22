@@ -113,7 +113,7 @@ export function githubError(operation: string, result: CommandResult): GitHubCli
   const detail = sanitize([result.stderr, result.stdout].filter(Boolean).join("\n"));
   const kind: GitHubErrorKind = result.exitCode === 124 ? "timeout"
     : result.exitCode === 130 ? "cancelled"
-    : /HTTP 403|status code 403|Resource not accessible|Must have admin rights/.test(detail) ? "permission"
+    : /HTTP 403|status code 403|"status"\s*:\s*"403"|Resource not accessible|Must have admin rights/.test(detail) ? "permission"
     : /Could not resolve host|Failed to connect/.test(detail) ? "network" : "command";
   const prefix = kind === "permission" ? "was denied by GitHub permissions" : kind === "network" ? "failed due to a network error" : "failed";
   return new GitHubClientError(`${operation} ${prefix}. ${detail}`.trim(), kind, operation, result);
@@ -133,17 +133,22 @@ export const executeCommand: CommandExecutor = async request => {
   } catch (error) {
     return { stdout: "", stderr: error instanceof Error ? error.message : String(error), exitCode: 127 };
   }
-  if (request.stdin !== undefined && child.stdin && typeof child.stdin !== "number") {
-    child.stdin.write(request.stdin);
-    await child.stdin.flush();
-    child.stdin.end();
-  }
   let timedOut = false;
   let cancelled = false;
   const kill = () => { if (!cancelled && !timedOut) { cancelled = true; child.kill(); } };
   request.signal?.addEventListener("abort", kill, { once: true });
   const timer = setTimeout(() => { timedOut = true; child.kill(); }, request.timeoutMs);
   try {
+    if (request.stdin !== undefined && child.stdin && typeof child.stdin !== "number") {
+      try {
+        child.stdin.write(request.stdin);
+        await child.stdin.flush();
+        child.stdin.end();
+      } catch {
+        // The process may exit, time out, or be cancelled while stdin is being flushed.
+        // Its exit result below remains the authoritative structured outcome.
+      }
+    }
     const [stdout, stderr, exitCode] = await Promise.all([
       child.stdout && typeof child.stdout !== "number" ? new Response(child.stdout).text() : "",
       child.stderr && typeof child.stderr !== "number" ? new Response(child.stderr).text() : "",

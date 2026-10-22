@@ -54,6 +54,7 @@ describe("shared GitHub client", () => {
 
   test("classifies timeout and cancellation from executor exit codes", () => {
     expect(githubError("gh api", { stdout: "", stderr: "HTTP 403 timed out", exitCode: 1 }).kind).toBe("permission");
+    expect(githubError("gh api", { stdout: "", stderr: '{"message":"Forbidden","status":"403"}', exitCode: 1 }).kind).toBe("permission");
     expect(githubError("gh api", { stdout: "", stderr: "workflow run cancelled", exitCode: 1 }).kind).toBe("command");
     expect(githubError("gh api", { stdout: "", stderr: "", exitCode: 124 }).kind).toBe("timeout");
     expect(githubError("gh api", { stdout: "", stderr: "", exitCode: 130 }).kind).toBe("cancelled");
@@ -86,6 +87,18 @@ describe("shared GitHub client", () => {
     const controller = new AbortController();
     controller.abort();
     await expect(executeCommand({ ...request, signal: controller.signal })).resolves.toMatchObject({ exitCode: 130, stderr: "Command cancelled." });
+  });
+
+  test("executeCommand arms its timeout before flushing stdin", async () => {
+    const result = await executeCommand({
+      command: process.execPath,
+      args: ["-e", "await Bun.sleep(1000)"],
+      cwd: process.cwd(),
+      env: process.env,
+      stdin: "x".repeat(1024 * 1024),
+      timeoutMs: 20,
+    });
+    expect(result).toMatchObject({ exitCode: 124, stderr: "Command timed out." });
   });
 });
 
