@@ -6,17 +6,14 @@ import type {
 } from "./types";
 import { FILE_LINES_CHECK } from "./file-lines-workflow";
 import { PartialApplyError } from "./errors";
+import { GitHubClient, githubError, isRecord, parseGitHubJson, type CommandExecutor, type CommandResult } from "./github-client";
 
-export type CommandResult = {
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-};
+export type { CommandResult } from "./github-client";
 
 export type CommandRunner = (
   command: string,
   args: string[],
-  options?: { stdin?: string; env?: Record<string, string> },
+  options?: { stdin?: string; env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number; signal?: AbortSignal },
 ) => Promise<CommandResult>;
 
 export type GitHubApplyOptions = {
@@ -26,6 +23,10 @@ export type GitHubApplyOptions = {
   claudeTokenEnv?: string;
   runner?: CommandRunner;
   env?: NodeJS.ProcessEnv;
+  client?: GitHubClient;
+  cwd?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 };
 
 export type GitHubPolicyOptions = {
@@ -33,6 +34,10 @@ export type GitHubPolicyOptions = {
   deployTarget?: "dokku";
   runner?: CommandRunner;
   env?: NodeJS.ProcessEnv;
+  client?: GitHubClient;
+  cwd?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 };
 
 type RepoSettings = {
@@ -93,7 +98,7 @@ export async function inspectGitHubPolicy(
   repo: string,
   options: GitHubPolicyOptions = { profile: "standard" },
 ): Promise<GitHubPolicyReport> {
-  const client = new GitHubPolicyClient(options.runner ?? runCommand);
+  const client = new GitHubPolicyClient(policyClient(options));
   return client.inspect(repo, options.profile, options.deployTarget);
 }
 
@@ -101,12 +106,14 @@ export async function planGitHubPolicy(
   repo: string,
   options: GitHubPolicyOptions = { profile: "standard" },
 ): Promise<GitHubPolicyReport> {
-  const client = new GitHubPolicyClient(options.runner ?? runCommand, options.env ?? process.env);
+  const shared = policyClient(options);
+  const client = new GitHubPolicyClient(shared, options.env ?? shared.env);
   return client.plan(repo, options.profile, options.deployTarget);
 }
 
 export async function applyGitHubPolicy(repo: string, options: GitHubApplyOptions): Promise<GitHubPolicyReport> {
-  const client = new GitHubPolicyClient(options.runner ?? runCommand, options.env ?? process.env);
+  const shared = policyClient(options);
+  const client = new GitHubPolicyClient(shared, options.env ?? shared.env);
   return client.apply(repo, options);
 }
 
@@ -116,7 +123,7 @@ export function isBranchProtectionUnsupported(errorText: string): boolean {
 
 class GitHubPolicyClient {
   constructor(
-    private readonly runner: CommandRunner,
+    private readonly client: GitHubClient,
     private readonly env: NodeJS.ProcessEnv = process.env,
   ) {}
 
@@ -269,7 +276,7 @@ class GitHubPolicyClient {
     variables: Inspection<Set<string>>;
     secretNames: Set<string>;
   }> {
-    const repoSettings = parseJson<RepoSettings>((await this.ghApi([`repos/${repo}`])).stdout, "repository settings");
+    const repoSettings = parseGitHubJson((await this.ghApi([`repos/${repo}`])).stdout, "repository settings", isRepoSettings);
     const secretNames = await this.secretNames(repo);
     const secretExists = secretNames.has(SECRET_NAME);
     const branchProtection = await this.branchProtection(repo, repoSettings.default_branch);
@@ -288,7 +295,8 @@ class GitHubPolicyClient {
 
   private async secretNames(repo: string): Promise<Set<string>> {
     const result = await this.runGh(["secret", "list", "--repo", repo, "--json", "name"]);
-    const secrets = parseJson<Array<{ name?: string }>>(result.stdout, "repository secrets");
+    const secrets = parseGitHubJson<Array<{ name?: string }>>(result.stdout, "repository secrets", (value): value is Array<{ name?: string }> =>
+      Array.isArray(value) && value.every(secret => isRecord(secret) && (secret.name === undefined || typeof secret.name === "string")));
     return new Set(secrets.flatMap((secret) => secret.name ? [secret.name] : []));
   }
 
@@ -298,10 +306,8 @@ class GitHubPolicyClient {
       return { status: "unknown", error: commandError("gh variable list", result).message };
     }
     try {
-      const variables = parseJson<unknown>(result.stdout, "repository variables");
-      if (!Array.isArray(variables) || variables.some((variable) => !isVariableRecord(variable))) {
-        throw new Error("Repository variables response from GitHub CLI was malformed.");
-      }
+      const variables = parseGitHubJson<Array<{ name: string; value: string }>>(result.stdout, "repository variables", (value): value is Array<{ name: string; value: string }> =>
+        Array.isArray(value) && value.every(isVariableRecord));
       return {
         status: "success",
         value: new Set(variables.flatMap((variable) => variable.name ? [variable.name] : [])),
@@ -322,7 +328,7 @@ class GitHubPolicyClient {
       false,
     );
     if (result.exitCode === 0) {
-      return { value: parseJson<BranchProtection>(result.stdout, "branch protection"), blocked: false };
+      return { value: parseGitHubJson(result.stdout, "branch protection", isBranchProtection), blocked: false };
     }
     if (isBranchProtectionUnsupported(result.stderr) || isHttpStatus(result.stderr, 403)) {
       return { value: null, blocked: true, error: result.stderr };
@@ -332,20 +338,11 @@ class GitHubPolicyClient {
   }
 
   private async preflight(): Promise<void> {
-    const version = await this.runner("gh", ["--version"]);
-    if (version.exitCode !== 0) {
-      throw new Error("GitHub CLI `gh` is required for github policy commands.");
-    }
-    const auth = await this.runner("gh", ["auth", "status"]);
-    if (auth.exitCode !== 0) {
-      throw new Error("GitHub CLI is not authenticated. Run `gh auth login` and try again.");
-    }
+    await this.client.preflight();
   }
 
   private async runGh(args: string[], options: { stdin?: string } = {}, throwOnError = true): Promise<CommandResult> {
-    const result = await this.runner("gh", args, options);
-    if (throwOnError && result.exitCode !== 0) throw commandError(`gh ${args[0] ?? ""}`, result);
-    return result;
+    return this.client.gh(args, { ...options, throwOnError });
   }
 
   private async ghApi(args: string[], options: { stdin?: string } = {}, throwOnError = true): Promise<CommandResult> {
@@ -705,57 +702,34 @@ function branchProtectionBlockedDetails(errorText: string): string {
   return "Branch protection could not be inspected or applied automatically; configure it manually in GitHub.";
 }
 
-function parseJson<T>(text: string, label: string): T {
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new Error(`Could not parse ${label} response from GitHub CLI.`);
-  }
-}
-
 function commandError(command: string, result: CommandResult): Error {
-  const message = sanitize([result.stderr, result.stdout].filter(Boolean).join("\n"));
-  if (isHttpStatus(message, 403) || message.includes("Resource not accessible")) {
-    return new Error(`${command} was denied by GitHub permissions. ${message}`);
-  }
-  if (message.includes("Could not resolve host") || message.includes("Failed to connect")) {
-    return new Error(`${command} failed due to a network error. ${message}`);
-  }
-  return new Error(`${command} failed. ${message}`);
+  return githubError(command, result);
 }
 
-function sanitize(value: string): string {
-  return value.replace(/gh[spu]_[A-Za-z0-9_]+/g, "[redacted]").trim();
+function policyClient(options: GitHubPolicyOptions): GitHubClient {
+  if (options.client) return options.client;
+  const executor: CommandExecutor | undefined = options.runner ? request =>
+    options.runner!(request.command, request.args, {
+      stdin: request.stdin, env: request.env, cwd: request.cwd, timeoutMs: request.timeoutMs, signal: request.signal,
+    }) : undefined;
+  return new GitHubClient({ cwd: options.cwd ?? process.cwd(), env: options.env, signal: options.signal, timeoutMs: options.timeoutMs, executor });
 }
 
-async function runCommand(
-  command: string,
-  args: string[],
-  options: { stdin?: string; env?: Record<string, string> } = {},
-): Promise<CommandResult> {
-  let proc: ReturnType<typeof Bun.spawn>;
-  try {
-    proc = Bun.spawn([command, ...args], {
-      stdin: options.stdin ? "pipe" : "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, ...options.env },
-    });
-  } catch (error) {
-    return { stdout: "", stderr: error instanceof Error ? error.message : String(error), exitCode: 127 };
-  }
-  if (options.stdin && proc.stdin && typeof proc.stdin !== "number") {
-    proc.stdin.write(options.stdin);
-    proc.stdin.end();
-  }
-  const stdoutStream = proc.stdout && typeof proc.stdout !== "number" ? proc.stdout : null;
-  const stderrStream = proc.stderr && typeof proc.stderr !== "number" ? proc.stderr : null;
-  const [stdout, stderr, exitCode] = await Promise.all([
-    stdoutStream ? new Response(stdoutStream).text() : "",
-    stderrStream ? new Response(stderrStream).text() : "",
-    proc.exited,
-  ]);
-  return { stdout, stderr, exitCode };
+function isRepoSettings(value: unknown): value is RepoSettings {
+  return isRecord(value)
+    && typeof value.default_branch === "string"
+    && (value.private === undefined || typeof value.private === "boolean")
+    && Object.keys(STANDARD_REPO_SETTINGS).every(key => value[key] === undefined || typeof value[key] === "boolean");
+}
+
+function isBranchProtection(value: unknown): value is BranchProtection {
+  if (!isRecord(value)) return false;
+  const status = value.required_status_checks;
+  if (status !== undefined && status !== null && (!isRecord(status)
+    || (status.strict !== undefined && typeof status.strict !== "boolean")
+    || (status.contexts !== undefined && (!Array.isArray(status.contexts) || status.contexts.some(item => typeof item !== "string")))
+    || (status.checks !== undefined && (!Array.isArray(status.checks) || status.checks.some(item => !isRecord(item) || (item.context !== undefined && typeof item.context !== "string")))))) return false;
+  return true;
 }
 
 function isHttpStatus(value: string, status: number): boolean {

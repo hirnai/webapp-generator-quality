@@ -96,3 +96,17 @@ test("a complete repository setup does not require organization access for the d
     expect(await deploymentReport(repo, "inspect", false, github)).toMatchObject({ status: "configured" });
   });
 });
+
+test("legacy inspection treats organization HTTP 404 stderr as no inherited settings", async () => {
+  await withTempRepo(async repo => {
+    await deploymentReport(repo, "apply");
+    const github = (args: string[]) => {
+      if (args[0] === "repo") return { nameWithOwner: "acme/app" };
+      if (args[1]!.includes("organization-")) throw { stderr: "HTTP 404: Not Found" };
+      return args[1]!.endsWith("variables") ? [{ variables: [] }] : [{ secrets: [] }];
+    };
+    const report = await deploymentReport(repo, "inspect", false, github);
+    expect(report.status).toBe("needs-attention");
+    expect(report.checks.some(check => check.id === "github_access")).toBe(false);
+  });
+});
