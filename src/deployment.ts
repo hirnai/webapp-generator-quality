@@ -1,23 +1,15 @@
-import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { applyRepo } from "./apply";
 import { planRepo } from "./plan";
 import type { QualityReport } from "./types";
+import { GitHubClient, GitHubClientError, isRecord } from "./github-client";
 
 type GithubJson = (args: string[]) => unknown;
 type NamedSetting = { name: string; value?: string };
 export type DeploymentReport = QualityReport & { status?: "configured" | "needs-attention" | "unknown" };
-const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-const settingsFrom = (value: unknown, key: "variables" | "secrets"): NamedSetting[] => {
-  if (!Array.isArray(value)) throw new Error("Invalid GitHub response");
-  return value.flatMap(page => {
-    const settings = record(page)[key];
-    if (!Array.isArray(settings) || settings.some(item => typeof record(item).name !== "string")) throw new Error("Invalid GitHub settings response");
-    return settings as NamedSetting[];
-  });
-};
 
 /** Deployment-only tooling deliberately leaves quality files and GitHub policy alone. */
-export async function deploymentReport(repoPath: string, action: "inspect" | "plan" | "apply", dryRun = false, githubJson?: GithubJson): Promise<DeploymentReport> {
+export async function deploymentReport(repoPath: string, action: "inspect" | "plan" | "apply", dryRun = false, githubClient?: GitHubClient | GithubJson): Promise<DeploymentReport> {
   if (action === "apply") {
     const report = await applyRepo(repoPath, "standard", dryRun, "dokku", { deploymentOnly: true });
     const blocked = report.appliedFileChanges.some(change => change.action === "manual" || ["skipped", "failed", "unattempted"].includes(change.status));
@@ -28,24 +20,30 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
   if (action === "plan") return report;
   const checks = [...report.checks];
   try {
-    const gh: GithubJson = githubJson ?? ((args: string[]) => JSON.parse(execFileSync("gh", args, { cwd: repoPath, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })));
-    const repository = record(gh(["repo", "view", "--json", "nameWithOwner"])).nameWithOwner;
+    const gh = typeof githubClient === "function"
+      ? new GitHubClient({ cwd: resolve(repoPath), executor: async request => {
+          try { return { stdout: JSON.stringify(githubClient(request.args)), stderr: "", exitCode: 0 }; }
+          catch (error) { return { stdout: "", stderr: error instanceof Error ? error.message : String(error), exitCode: 1 }; }
+        } })
+      : githubClient ?? new GitHubClient({ cwd: resolve(repoPath) });
+    const metadata = await gh.json(["repo", "view", "--json", "nameWithOwner"], "repository metadata", isRecord);
+    const repository = metadata.nameWithOwner;
     if (typeof repository !== "string" || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw new Error("Invalid repository");
-    const fetchSettings = (key: "variables" | "secrets", organization = false) => {
+    const fetchSettings = async (key: "variables" | "secrets", organization = false) => {
       try {
-        return settingsFrom(gh(["api", `repos/${repository}/actions/${organization ? "organization-" : ""}${key}`, "--paginate", "--slurp"]), key);
+        return await gh.apiPages(`repos/${repository}/actions/${organization ? "organization-" : ""}${key}`, key, isNamedSetting);
       } catch (error) {
         // Personal repositories have no inherited organization settings.
-        if (organization && /HTTP 404/.test(String(record(error).stderr ?? ""))) return [];
+        if (organization && error instanceof GitHubClientError && /HTTP 404/.test(error.result?.stderr ?? "")) return [];
         throw error;
       }
     };
-    const variables = fetchSettings("variables");
-    const secrets = fetchSettings("secrets");
+    const variables = await fetchSettings("variables");
+    const secrets = await fetchSettings("secrets");
     const names = ["DOKKU_HOST", "DOKKU_APP", "DOKKU_USER"];
     const inheritedNames = names.filter(name => name !== "DOKKU_USER" || (process.env.DOKKU_USER && process.env.DOKKU_USER !== "dokku"));
-    if (inheritedNames.some(name => !variables.some(setting => setting.name === name))) variables.push(...fetchSettings("variables", true));
-    if ([...inheritedNames, "DOKKU_SSH_PRIVATE_KEY"].some(name => !variables.some(setting => setting.name === name) && !secrets.some(setting => setting.name === name))) secrets.push(...fetchSettings("secrets", true));
+    if (inheritedNames.some(name => !variables.some(setting => setting.name === name))) variables.push(...await fetchSettings("variables", true));
+    if ([...inheritedNames, "DOKKU_SSH_PRIVATE_KEY"].some(name => !variables.some(setting => setting.name === name) && !secrets.some(setting => setting.name === name))) secrets.push(...await fetchSettings("secrets", true));
     for (const name of names) {
       const variable = variables.find(setting => setting.name === name)?.value;
       const secret = secrets.some(setting => setting.name === name);
@@ -64,4 +62,8 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
     return { ...report, checks, status: "unknown" };
   }
   return { ...report, checks, status: checks.every(check => check.status === "pass") ? "configured" : "needs-attention" };
+}
+
+function isNamedSetting(value: unknown): value is NamedSetting {
+  return isRecord(value) && typeof value.name === "string" && (value.value === undefined || typeof value.value === "string");
 }
