@@ -165,6 +165,7 @@ describe("templates", () => {
     expect(workflow).toContain("issue_comment:");
     expect(workflow).toContain("contains(github.event.comment.body, '@claude')");
     expect(workflow).toContain("uses: actions/checkout@v7");
+    expect(workflow).toContain("fetch-depth: 0");
     expect(workflow).toContain("uses: anthropics/claude-code-action@v1");
     expect(workflow).toContain("secrets.CLAUDE_CODE_OAUTH_TOKEN");
     expect(workflow).toContain("actions: read");
