@@ -4,12 +4,28 @@ const START = "      # BEGIN managed source file limit\n";
 const END = "      # END managed source file limit\n";
 export const managedFileLinesSteps = () => START + renderFileLinesSteps() + END;
 
-type Step = { uses?: string; if?: unknown; with?: { "sparse-checkout"?: unknown; path?: unknown; repository?: unknown; ref?: unknown } };
-type Job = { "continue-on-error"?: unknown; if?: unknown; strategy?: unknown; steps?: Step[] };
+type Step = { name?: string; run?: unknown; uses?: string; if?: unknown; with?: { "sparse-checkout"?: unknown; path?: unknown; repository?: unknown; ref?: unknown } };
+export type QualityJob = { "continue-on-error"?: unknown; if?: unknown; strategy?: unknown; steps?: Step[] };
 
-/** Patch only a conventional, unconditional CI job; preserve custom steps and jobs. */
+const safeJob = (job: QualityJob | undefined) => {
+  if (!job || job.if !== undefined || job["continue-on-error"] !== undefined || job.strategy || !Array.isArray(job.steps)) return false;
+  const checkout = job.steps.find(step => typeof step?.uses === "string" && step.uses.startsWith("actions/checkout@"));
+  return Boolean(checkout && checkout.if === undefined && !checkout.with?.path && !checkout.with?.repository
+    && !checkout.with?.ref && checkout.with?.["sparse-checkout"] === undefined);
+};
+
+/** Keep known job IDs; otherwise choose only one unambiguous safe project job. */
+export function selectQualityJob(jobs: Record<string, QualityJob> | undefined): { id: string; job: QualityJob } | null {
+  if (!jobs) return null;
+  const preferred = jobs.check ? "check" : jobs.ci ? "ci" : null;
+  const candidates = preferred ? [[preferred, jobs[preferred]] as const] : Object.entries(jobs);
+  const eligible = candidates.filter(([id, job]) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && safeJob(job));
+  return eligible.length === 1 ? { id: eligible[0]![0], job: eligible[0]![1]! } : null;
+}
+
+/** Patch one safely selected unconditional CI job; preserve custom steps and job IDs. */
 export function repairCodeQualityWorkflow(content: string): string | null {
-  let workflow: { on?: Record<string, unknown>; jobs?: Record<string, Job> };
+  let workflow: { on?: Record<string, unknown>; jobs?: Record<string, QualityJob> };
   try {
     workflow = Bun.YAML.parse(content) as typeof workflow;
   } catch {
@@ -21,11 +37,9 @@ export function repairCodeQualityWorkflow(content: string): string | null {
     if (filters && typeof filters === "object" &&
         ["paths", "paths-ignore"].some((key) => key in filters)) return null;
   }
-  const jobId = workflow.jobs.check ? "check" : workflow.jobs.ci ? "ci" : null;
-  const job = jobId && workflow.jobs[jobId];
-  if (!job || job.if !== undefined || job["continue-on-error"] !== undefined || job.strategy || !Array.isArray(job.steps)) return null;
-  const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-  if (!checkout || checkout.if !== undefined || checkout.with?.path || checkout.with?.repository || checkout.with?.ref || checkout.with?.["sparse-checkout"] !== undefined) return null;
+  const selected = selectQualityJob(workflow.jobs);
+  if (!selected) return null;
+  const jobId = selected.id;
   if (!/^name: (?:CI|Code Quality)[ \t]*$/m.test(content)) return null;
   const renamed = content.replace(/^name: (?:CI|Code Quality)[ \t]*$/m, "name: Code Quality");
   const jobPattern = new RegExp(`(^  ${jobId}:\\n)([\\s\\S]*?)(?=^  [A-Za-z0-9_-]+:|$(?![\\s\\S]))`, "m");
