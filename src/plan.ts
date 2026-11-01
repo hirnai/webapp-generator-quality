@@ -1,3 +1,4 @@
+import { hasFullClaudeHistory, repairClaudeHistory } from "./claude-workflow-history";
 import { resolve } from "node:path";
 import { isMap, isScalar, parseDocument, type Node, type Pair, type YAMLMap } from "yaml";
 import { detectRepo } from "./detect";
@@ -432,6 +433,7 @@ export function claudeWorkflowDrift(content: string): string | null {
   const managed = isManagedWorkflow(content);
   const issues: string[] = [];
   if (!hasEffectiveActionsPermission(content)) issues.push("`permissions.actions: read`");
+  if (managed && !hasFullClaudeHistory(content)) issues.push("full git history checkout before Claude review");
   if (managed && /^name:\s*Claude\s*(?:#.*)?$/m.test(content)) issues.push("workflow name `Code Review`");
   if (managed && /^\s+name:\s*claude\s*(?:#.*)?$/m.test(content)) issues.push("job name `code-review`");
 
@@ -486,7 +488,8 @@ function escapeRegExp(value: string): string {
 export function repairClaudeWorkflow(content: string): string | null {
   if (!isManagedWorkflow(content)) return null;
 
-  let repaired = content;
+  let repaired = repairClaudeHistory(content);
+  if (repaired === null) return null;
 
   repaired = repaired
     .replace(/^name:\s*Claude\s*(?:#.*)?$/m, "name: Code Review")

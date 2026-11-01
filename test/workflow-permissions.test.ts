@@ -35,6 +35,9 @@ function workflow(permissions = ""): string {
     "  claude:",
     "    runs-on: ubuntu-latest",
     "    steps:",
+    "      - uses: actions/checkout@v7",
+    "        with:",
+    "          fetch-depth: 0",
     "      - uses: anthropics/claude-code-action@v1",
     "",
   ].filter((line) => line !== "").join("\n") + "\n";
