@@ -1,3 +1,4 @@
+import { hasProjectCiSteps } from "./project-ci";
 import { hasFullClaudeHistory, repairClaudeHistory } from "./claude-workflow-history";
 import { resolve } from "node:path";
 import { isMap, isScalar, parseDocument, type Node, type Pair, type YAMLMap } from "yaml";
@@ -229,12 +230,21 @@ async function checksForFiles(
     });
   }
 
+  const existingNativeCi = !detected.hasPackageJson && detected.packageManager === "unknown"
+    && !detected.packageManagerVersionError
+    && await readText(repoFile(repoPath, "package.json")) === null
+    && checks.some(check => check.id === "ci_workflow" && check.status === "pass")
+    && await hasProjectCiSteps(repoPath);
+
   checks.push({
     id: "package_manager",
-    title: "Package manager detection",
-    status: detected.packageManager === "unknown" || detected.packageManagerVersionError ? "warning" : "pass",
+    title: "JavaScript package manager detection",
+    ...(existingNativeCi ? { applicable: false } : {}),
+    status: existingNativeCi ? "pass" : detected.packageManager === "unknown" || detected.packageManagerVersionError ? "warning" : "pass",
     details:
-      detected.packageManager === "unknown"
+      existingNativeCi
+        ? "JavaScript package tooling is not required: no package.json is present and the existing CI workflow is preserved."
+        : detected.packageManager === "unknown"
         ? "No package.json or supported lockfile was detected."
         : detected.packageManagerVersionError
         ? detected.packageManagerVersionError
@@ -243,9 +253,12 @@ async function checksForFiles(
 
   checks.push({
     id: "ci_scripts",
-    title: "CI script selection",
-    status: detected.scripts.length ? "pass" : "warning",
-    details: detected.scripts.length
+    title: "JavaScript CI script selection",
+    ...(existingNativeCi ? { applicable: false } : {}),
+    status: existingNativeCi ? "pass" : detected.scripts.length ? "pass" : "warning",
+    details: existingNativeCi
+      ? "Package scripts are not required: project-native checks remain owned by the existing CI workflow."
+      : detected.scripts.length
       ? `CI will run existing scripts only: ${detected.scripts.join(", ")}.`
       : "No supported package scripts were detected; generated CI will only verify the runtime.",
   });

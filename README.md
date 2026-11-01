@@ -76,6 +76,19 @@ These commands have separate responsibilities: `quality apply --deploy dokku` on
 
 The quality report also checks for a deployment-like GitHub Actions workflow such as `cd.yml`, `deploy.yml`, `deployment.yml`, or `release.yml`. Missing CD is reported as optional unless a deploy target is explicitly requested.
 
+## Repositories without JavaScript tooling
+
+Inspection preserves existing project CI for Rust, Go, Python, shell, Make, and
+other ecosystems. When a compliant `ci.yml` already contains project commands,
+`package_manager` and `ci_scripts` are marked `applicable: false` with a passing
+status and an explanation. No `package.json` or JavaScript project scripts are
+required. This describes quality setup; it does not claim the project tests ran.
+
+Missing or drifted CI, runtime-only fallback workflows, and JavaScript package
+configuration errors still warn. Automatic generation of new CI remains based
+on JavaScript package scripts; native projects should supply their own commands.
+After upgrading, rerun inspection to replace warnings stored in older reports.
+
 ## Consumer repository file limit
 
 Every profile installs a single **Code Quality** workflow at

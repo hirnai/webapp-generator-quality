@@ -1,0 +1,64 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, test } from "bun:test";
+import { inspectRepo, planRepo } from "../src/plan";
+import { repairCodeQualityWorkflow } from "../src/code-quality-workflow";
+import { withTempRepo, writeJson } from "./helpers";
+
+const workflow = (command: string) => `name: CI
+on:
+  pull_request:
+  push:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Project checks
+        run: ${command}
+`;
+
+describe("language-neutral existing CI inspection", () => {
+  test.each(["cargo test --workspace", "go test ./...", "python -m unittest", "sh -n scripts/*.sh", "make check"])("preserves %s without requiring JavaScript tooling", async command => {
+    await withTempRepo(async repo => {
+      await mkdir(join(repo, ".github/workflows"), { recursive: true });
+      const ci = repairCodeQualityWorkflow(workflow(command))!;
+      await writeFile(join(repo, ".github/workflows/ci.yml"), ci);
+      const report = await inspectRepo(repo);
+      expect(report.detected.hasPackageJson).toBe(false);
+      expect(report.checks.find(check => check.id === "ci_workflow")?.status).toBe("pass");
+      for (const id of ["package_manager", "ci_scripts"]) expect(report.checks.find(check => check.id === id)).toMatchObject({ status: "pass", applicable: false });
+      expect(await readFile(join(repo, ".github/workflows/ci.yml"), "utf8")).toBe(ci);
+      expect(report.plannedFileChanges).toEqual([]);
+    });
+  });
+
+  test("keeps warnings when CI is absent, drifted, or only verifies a runtime", async () => {
+    await withTempRepo(async repo => {
+      const assertWarning = async () => {
+        const report = await inspectRepo(repo);
+        expect(report.checks.find(check => check.id === "ci_scripts")).toMatchObject({ status: "warning" });
+      };
+      await assertWarning();
+      await mkdir(join(repo, ".github/workflows"), { recursive: true });
+      await writeFile(join(repo, ".github/workflows/ci.yml"), workflow("cargo test"));
+      await assertWarning();
+      const emptyRepo = join(repo, "empty");
+      await mkdir(join(emptyRepo, ".github/workflows"), { recursive: true });
+      const fallback = await planRepo(emptyRepo, { profile: "minimal", includeContent: true });
+      await writeFile(join(emptyRepo, ".github/workflows/ci.yml"), fallback.plannedFileChanges.find(change => change.path.endsWith("ci.yml"))!.content!);
+      expect((await inspectRepo(emptyRepo)).checks.find(check => check.id === "ci_scripts")?.status).toBe("warning");
+    });
+  });
+
+  test("keeps JavaScript package and version problems applicable", async () => {
+    await withTempRepo(async repo => {
+      await mkdir(join(repo, ".github/workflows"), { recursive: true });
+      await writeFile(join(repo, ".github/workflows/ci.yml"), repairCodeQualityWorkflow(workflow("make check"))!);
+      await writeJson(join(repo, "package.json"), { packageManager: "pnpm@latest" });
+      expect((await inspectRepo(repo)).checks.find(check => check.id === "package_manager")).toMatchObject({ status: "warning" });
+      await writeFile(join(repo, "package.json"), "{ broken json");
+      expect((await inspectRepo(repo)).checks.find(check => check.id === "package_manager")).toMatchObject({ status: "warning" });
+    });
+  });
+});
