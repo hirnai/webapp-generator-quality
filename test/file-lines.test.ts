@@ -35,6 +35,7 @@ describe("source file line limit", () => {
       expect(await checkFileLines(repoPath)).toEqual({
         checkedFiles: 3,
         exceptions: [],
+        excludedFiles: [],
         violations: [
           { path: "future/new file.tsx", lines: 1_001 },
           { path: "tracked.ts", lines: 1_001 },
@@ -76,6 +77,7 @@ describe("source file line limit", () => {
       expect(await checkFileLines(repoPath)).toEqual({
         checkedFiles: 2,
         exceptions: [],
+        excludedFiles: [],
         violations: [{ path: "oversized.rs", lines: 1_001 }],
       });
 
@@ -83,6 +85,7 @@ describe("source file line limit", () => {
       expect(await checkFileLines(repoPath)).toEqual({
         checkedFiles: 2,
         exceptions: [],
+        excludedFiles: [],
         violations: [],
       });
     });

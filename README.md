@@ -151,6 +151,29 @@ are excluded. A final newline does not count as an extra line. Split oversized
 files by responsibility before submitting a change. The full `bun run check`
 command includes this check, so the existing CI enforces the same limit.
 
+### Non-source and third-party files
+
+Qt Linguist `.ts` XML catalogs are recognized by their XML declaration and TS
+root instead of being mistaken for TypeScript. Authored TypeScript in the same
+folder remains checked.
+
+Declare actual upstream or generated files using reviewed, staged/tracked Git
+attributes. For example, a vendored subtree can be declared explicitly:
+
+```gitattributes
+# Upstream dependency; maintained in its source repository.
+tinygrad_repo/** linguist-vendored
+# Generated output; edit the generator instead.
+generated/client/** linguist-generated=true
+```
+
+Only `set`/`true` attributes exclude a file. `unset`/`false` keeps it checked.
+Unstaged or global attribute rules do not change this policy. Directory names
+and `.min.js` suffixes alone do not create exemptions. The local checker and
+embedded CI checker share this policy and return excluded paths/reasons; passing
+CLI output includes the excluded-file count. First-party sources retain the
+same 1,000-line boundary and tracked-exception requirements.
+
 ### Tracked exceptions
 
 An existing oversized file may use a first-line comment with a fixed cap and a
