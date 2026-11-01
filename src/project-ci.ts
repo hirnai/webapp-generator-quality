@@ -1,0 +1,19 @@
+import { join } from "node:path";
+import { readText } from "./fs";
+
+/** Recognize project-owned commands without assuming a language or package manager.
+ * The generator's runtime-only fallback is deliberately insufficient.
+ */
+export async function hasProjectCiSteps(repoPath: string): Promise<boolean> {
+  const content = await readText(join(repoPath, ".github/workflows/ci.yml"));
+  if (!content) return false;
+  try {
+    const workflow = Bun.YAML.parse(content) as { jobs?: Record<string, { steps?: Array<{ name?: string; run?: unknown }> }> };
+    const job = workflow?.jobs?.check ?? workflow?.jobs?.ci;
+    return Array.isArray(job?.steps) && job.steps.some(step => typeof step.run === "string" && step.run.trim()
+      && !["Install dependencies", "Verify runtime", "Enforce 1,000 lines per source file"].includes(step.name ?? "")
+      && !/^(?:bun|node|npm|pnpm|yarn)\s+(?:--version|-v)\s*$/.test(step.run.trim()));
+  } catch {
+    return false;
+  }
+}

@@ -30,6 +30,8 @@ export interface DetectedStack {
 }
 
 export interface QualityCheck {
+  /** False when an ecosystem-specific discovery check does not apply to this repository. */
+  applicable?: boolean;
   id: string;
   title: string;
   status: CheckStatus;
