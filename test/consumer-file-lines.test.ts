@@ -41,6 +41,27 @@ describe("unified code quality", () => {
     });
   });
 
+  test("generated workflows enforce the Rust file boundary", async () => {
+    await withTempRepo(async (repoPath) => {
+      execFileSync("git", ["init", "-q"], { cwd: repoPath });
+      await writeJson(join(repoPath, "package.json"), { packageManager: "npm@1.0.0" });
+      await applyRepo(repoPath, "minimal", false);
+      const content = await readFile(join(repoPath, ".github/workflows/ci.yml"), "utf8");
+      const workflow = Bun.YAML.parse(content) as Workflow;
+      const command = workflow.jobs.check!.steps.find((step) => step.run?.includes("QUALITY_FILE_LINES"))!.run!;
+      const run = () => Bun.spawnSync(["bash", "-e", "-c", command], { cwd: repoPath });
+      const source = join(repoPath, "main.rs");
+
+      await writeFile(source, "// line\n".repeat(1_001));
+      const failed = run();
+      expect(failed.exitCode).toBe(1);
+      expect(failed.stderr.toString()).toContain("main.rs: 1001 lines exceeds the 1000-line maximum");
+
+      await writeFile(source, "// line\n".repeat(1_000));
+      expect(run().exitCode).toBe(0);
+    });
+  });
+
   test("migration preserves custom jobs and steps and deletes only the redundant managed guard", async () => {
     await withTempRepo(async (repoPath) => {
       await mkdir(join(repoPath, ".github/workflows"), { recursive: true });
