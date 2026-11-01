@@ -232,6 +232,7 @@ async function checksForFiles(
 
   const existingNativeCi = !detected.hasPackageJson && detected.packageManager === "unknown"
     && !detected.packageManagerVersionError
+    && await readText(repoFile(repoPath, "package.json")) === null
     && checks.some(check => check.id === "ci_workflow" && check.status === "pass")
     && await hasProjectCiSteps(repoPath);
 

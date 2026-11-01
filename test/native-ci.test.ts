@@ -57,6 +57,8 @@ describe("language-neutral existing CI inspection", () => {
       await writeFile(join(repo, ".github/workflows/ci.yml"), repairCodeQualityWorkflow(workflow("make check"))!);
       await writeJson(join(repo, "package.json"), { packageManager: "pnpm@latest" });
       expect((await inspectRepo(repo)).checks.find(check => check.id === "package_manager")).toMatchObject({ status: "warning" });
+      await writeFile(join(repo, "package.json"), "{ broken json");
+      expect((await inspectRepo(repo)).checks.find(check => check.id === "package_manager")).toMatchObject({ status: "warning" });
     });
   });
 });
