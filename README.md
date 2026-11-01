@@ -129,8 +129,8 @@ module content using `go.sum`/the checksum database and caches it after the firs
 
 Source files have a maximum of **1,000 lines**, including comments and blank lines.
 `bun run check:file-lines` checks JavaScript and TypeScript files (`.js`, `.jsx`,
-`.ts`, `.tsx`, `.mjs`, `.cjs`, `.mts`, `.cts`) and Vue/Svelte/Astro components
-(`.vue`, `.svelte`, `.astro`) throughout the repository, including
+`.ts`, `.tsx`, `.mjs`, `.cjs`, `.mts`, `.cts`), Vue/Svelte/Astro components
+(`.vue`, `.svelte`, `.astro`), and Rust files (`.rs`) throughout the repository, including
 tests and scripts. It includes tracked and non-ignored untracked files; ignored
 dependencies/build output and non-source files such as documentation and lockfiles
 are excluded. A final newline does not count as an extra line. Split oversized

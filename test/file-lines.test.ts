@@ -64,4 +64,27 @@ describe("source file line limit", () => {
       expect(passed.stdout.toString()).toContain("File line limit passed: 3 source files checked");
     });
   });
+
+  test("checks Rust files case-insensitively at the 1,000-line boundary", async () => {
+    await withTempRepo(async (repoPath) => {
+      execFileSync("git", ["init", "-q"], { cwd: repoPath });
+      const oversized = join(repoPath, "oversized.rs");
+      const boundary = join(repoPath, "boundary.RS");
+      await writeFile(oversized, "// line\n".repeat(1_001));
+      await writeFile(boundary, "// line\n".repeat(1_000));
+
+      expect(await checkFileLines(repoPath)).toEqual({
+        checkedFiles: 2,
+        exceptions: [],
+        violations: [{ path: "oversized.rs", lines: 1_001 }],
+      });
+
+      await writeFile(oversized, "// line\n".repeat(1_000));
+      expect(await checkFileLines(repoPath)).toEqual({
+        checkedFiles: 2,
+        exceptions: [],
+        violations: [],
+      });
+    });
+  });
 });
