@@ -22,7 +22,7 @@ describe("language-neutral existing CI inspection", () => {
   test.each(["cargo test --workspace", "go test ./...", "python -m unittest", "sh -n scripts/*.sh", "make check"])("preserves %s without requiring JavaScript tooling", async command => {
     await withTempRepo(async repo => {
       await mkdir(join(repo, ".github/workflows"), { recursive: true });
-      const ci = repairCodeQualityWorkflow(workflow(command))!;
+      const ci = repairCodeQualityWorkflow(workflow(command).replace("  check:\n", "  repo-checks:\n"))!;
       await writeFile(join(repo, ".github/workflows/ci.yml"), ci);
       const report = await inspectRepo(repo);
       expect(report.detected.hasPackageJson).toBe(false);

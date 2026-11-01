@@ -98,7 +98,8 @@ Node checker requires no consumer dependency or script and rejects source files
 above **1,000 lines**, including comments and blank lines.
 
 Run `bun run src/cli.ts quality apply <repo> --profile standard` to adopt it.
-Existing conventional `check` or `ci` jobs are patched in place, preserving their
+Existing `check` or `ci` jobs, or a single unambiguous unconditional project job
+(such as `repo-checks`), are patched in place, preserving their
 job names, custom steps, other jobs, and triggers. The managed guard is refreshed
 on subsequent applies. The old managed `file-lines.yml` is removed only after CI
 has a valid replacement. Unsupported workflows and custom legacy guards are
