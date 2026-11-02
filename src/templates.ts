@@ -323,7 +323,7 @@ ${detected.packageManagerVersion ? `        with:\n          bun-version: ${dete
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
 `;
   }
@@ -332,7 +332,7 @@ ${detected.packageManagerVersion ? `        with:\n          bun-version: ${dete
     return `      - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: yarn
 `;
   }
@@ -340,7 +340,7 @@ ${detected.packageManagerVersion ? `        with:\n          bun-version: ${dete
   return `      - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
 `;
 }

@@ -41,6 +41,22 @@ describe("templates", () => {
   });
 
   test.each([
+    ["npm", undefined],
+    ["pnpm", "10.0.0"],
+    ["yarn", undefined],
+  ] as const)("renders Node 26 setup for %s repos", (packageManager, packageManagerVersion) => {
+    const ci = renderCiWorkflow({
+      ...baseDetected,
+      packageManager,
+      packageManagerSource: `${packageManager}-lock.yaml`,
+      packageManagerVersion,
+    });
+
+    expect(ci).toContain("node-version: 26");
+    expect(ci).not.toMatch(/node-version: (?:22|24)/);
+  });
+
+  test.each([
     ["package.json#packageManager", "10.0.0"],
     ["pnpm-lock.yaml", "10"],
   ])("renders an explicit pnpm version detected from %s", (source, version) => {

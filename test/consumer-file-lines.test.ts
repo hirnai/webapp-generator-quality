@@ -114,6 +114,7 @@ describe("unified code quality", () => {
       const updated = Bun.YAML.parse(await readFile(join(repoPath, ".github/workflows/ci.yml"), "utf8")) as any;
       expect(updated.jobs.check.steps[0].with["ssh-key"]).toBe("src\ntest\n");
       expect(updated.jobs.check.steps[1].name).toBe("Setup Node");
+      expect(updated.jobs.check.steps[1].with["node-version"]).toBe(26);
       expect(await readFile(join(repoPath, ".github/workflows/deploy.yml"), "utf8"))
         .toBe(deploy.replace("      - CI", "      - Code Quality"));
     });
