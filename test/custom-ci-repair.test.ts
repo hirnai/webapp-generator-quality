@@ -72,6 +72,7 @@ test("does not move MortalityWatch's already-valid guard from E2E into the newly
 test.each([
   "  deploy:\n    environment: production\n    steps: []\n",
   "  publish:\n    steps: [{run: echo publish}]\n",
+  "  deploy:\n    if: always()\n    steps: []\n",
   "  sidecar:\n    permissions: {contents: write}\n    steps: []\n",
   "  sidecar:\n    env: {TOKEN: '${{ secrets.DEPLOY_TOKEN }}'}\n    steps: []\n",
   "  sidecar:\n    uses: org/project/.github/workflows/deploy.yml@main\n",
@@ -81,4 +82,27 @@ test.each([
 
 test("does not broaden workflows with top-level write permissions", async () => {
   expect(repairCodeQualityWorkflow((await fixture()).replace("on: push", "permissions: write-all\non: push"))).toBeNull();
+});
+
+test.each([
+  (source: string) => source.replace('os: [ubuntu-latest]', 'os: []'),
+  (source: string) => source.replace('node: [22, 24]', 'node: ["${{ inputs.node }}"]'),
+  (source: string) => source.replace('matrix:\n', 'matrix:\n        include: [{node: 22}]\n'),
+  (source: string) => source.replace('matrix:\n', 'matrix:\n        exclude: [{node: 22}]\n'),
+  (source: string) => source.replace('  checks:\n', '  checks:\n    if: false\n'),
+])("keeps unsafe or indeterminate checks matrices manual", async mutate => {
+  expect(repairCodeQualityWorkflow(mutate(await fixture()))).toBeNull();
+});
+
+test("supports quoted event keys and copies branches-ignore without changing its meaning", async () => {
+  const original = (await fixture()).replace('on: push', '"on":\n  push:\n    branches-ignore: [release/**]');
+  const repaired = repairCodeQualityWorkflow(original)!;
+  expect((Bun.YAML.parse(repaired) as any).on.pull_request).toEqual({ 'branches-ignore': ['release/**'] });
+});
+
+test("a weakened existing managed block is repaired instead of certified", async () => {
+  const original = (await Bun.file(new URL("./fixtures/mortality-guarded-ci.yml", import.meta.url)).text())
+    .replace('await runFileLineCheck(process.cwd());', 'console.log("skip");');
+  expect(codeQualityWorkflowDrift(original)).not.toBeNull();
+  expect(repairCodeQualityWorkflow(original)).toContain('await runFileLineCheck(process.cwd());');
 });

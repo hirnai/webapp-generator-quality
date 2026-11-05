@@ -8,7 +8,7 @@ function unsafeEventExpansion(workflow: unknown): boolean {
   if (permissions.some(value => value !== undefined && (typeof value === "string" ? value !== "read-all"
     : !value || typeof value !== "object" || Object.values(value).some(access => !["read", "none"].includes(access))))) return true;
   return Object.entries(config.jobs ?? {}).some(([id, job]) => "environment" in job || "secrets" in job || "uses" in job
-    || job.if === undefined && /deploy|release|publish/i.test(`${id} ${job.name ?? ""}`));
+    || /deploy|release|publish/i.test(`${id} ${job.name ?? ""}`));
 }
 
 /** Add the missing standard CI event while preserving existing event filters,
