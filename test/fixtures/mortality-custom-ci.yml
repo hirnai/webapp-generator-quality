@@ -1,0 +1,134 @@
+name: ci
+
+on: push
+
+jobs:
+  # Run checks (lint + typecheck + test) in parallel with build
+  checks:
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+        node: [22, 24]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-bun-node-${{ matrix.node }}-modules-${{ hashFiles('**/bun.lock') }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Prepare Nuxt
+        run: bunx nuxt prepare
+
+      - name: Cache ESLint
+        uses: actions/cache@v6
+        with:
+          path: .eslintcache
+          key: ${{ runner.os }}-eslint-${{ hashFiles('**/bun.lock', 'eslint.config.*', '.eslintrc.*') }}
+          restore-keys: |
+            ${{ runner.os }}-eslint-
+
+      - name: Run all checks (lint + typecheck + test)
+        run: bun run check
+        timeout-minutes: 10
+
+  # Run a small smoke suite in CI. The wider E2E suite is currently too stale
+  # to be a reliable merge gate and should be maintained separately.
+  e2e:
+    # Playwright 1.60 cannot install Chromium on Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-ubuntu-24.04-bun-node-24-modules-${{ hashFiles('**/bun.lock') }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Cache Nuxt Build
+        uses: actions/cache@v6
+        with:
+          path: |
+            .nuxt
+            .output
+            node_modules/.cache
+          key: ${{ runner.os }}-ubuntu-24.04-nuxt-${{ hashFiles('**/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ubuntu-24.04-nuxt-
+
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          playwright_version=$(bun -p "require('@playwright/test/package.json').version")
+          echo "version=$playwright_version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Browsers
+        uses: actions/cache@v6
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ubuntu-24.04-playwright-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright Browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: bunx playwright install --with-deps chromium
+
+      - name: Setup database for E2E tests
+        run: |
+          mkdir -p .data
+          bun run db:migrate
+          bunx tsx scripts/seed-test-user.ts
+
+      - name: Build for E2E tests
+        run: bun run build
+        timeout-minutes: 5
+
+      - name: Run E2E smoke tests
+        env:
+          JWT_SECRET: test-secret-for-e2e-only-do-not-use-in-production
+        run: bunx playwright test tests/e2e/smoke.spec.ts --project=chromium
+        timeout-minutes: 10
+
+      - name: Upload Playwright Report
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 30
