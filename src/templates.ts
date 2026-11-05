@@ -251,6 +251,8 @@ Guidance for AI coding agents working in this repository.
 
 - Use \`bun run check\` as the default full local verification command when available.
 - Keep generated files deterministic and idempotent.
+- Dependency audit findings are real security failures. Repair dependencies; do not delete, skip, or soften the audit to make CI pass.
+- Recheck quality after repairs. An empty setup diff is a no-op, not a delivered quality improvement.
 `;
 }
 

@@ -1,3 +1,4 @@
+import { managedAuditPolicyDrift } from "./dependency-audit-policy";
 import { hasProjectCiSteps } from "./project-ci";
 import { hasFullClaudeHistory, repairClaudeHistory } from "./claude-workflow-history";
 import { resolve } from "node:path";
@@ -106,9 +107,7 @@ const STANDARD_FILES: DesiredFile[] = [
 ];
 
 function dependencyAuditWorkflowDrift(content: string): string | null {
-  return isManagedWorkflow(content) && content.includes("actions/dependency-review-action")
-    ? "The dependency workflow still uses dependency-review-action, which is unavailable for some private repositories."
-    : null;
+  return managedAuditPolicyDrift(content);
 }
 
 const EDITORCONFIG_FILE: DesiredFile = {
