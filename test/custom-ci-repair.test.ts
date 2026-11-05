@@ -68,3 +68,17 @@ test("does not move MortalityWatch's already-valid guard from E2E into the newly
   expect(repairCodeQualityWorkflow(content)).toBe(content);
   expect(codeQualityWorkflowDrift(content)).toBeNull();
 });
+
+test.each([
+  "  deploy:\n    environment: production\n    steps: []\n",
+  "  publish:\n    steps: [{run: echo publish}]\n",
+  "  sidecar:\n    permissions: {contents: write}\n    steps: []\n",
+  "  sidecar:\n    env: {TOKEN: '${{ secrets.DEPLOY_TOKEN }}'}\n    steps: []\n",
+  "  sidecar:\n    uses: org/project/.github/workflows/deploy.yml@main\n",
+])("does not broaden workflows with privileged or deployment jobs: %s", async job => {
+  expect(repairCodeQualityWorkflow((await fixture()) + job)).toBeNull();
+});
+
+test("does not broaden workflows with top-level write permissions", async () => {
+  expect(repairCodeQualityWorkflow((await fixture()).replace("on: push", "permissions: write-all\non: push"))).toBeNull();
+});

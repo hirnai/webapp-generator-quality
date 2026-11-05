@@ -1,5 +1,16 @@
 import { Document, Scalar, isMap, isNode, isScalar, parseDocument } from "yaml";
 
+function unsafeEventExpansion(workflow: unknown): boolean {
+  if (!workflow || typeof workflow !== "object") return true;
+  const config = workflow as { permissions?: unknown; jobs?: Record<string, Record<string, unknown>> };
+  if (/\bsecrets\s*(?:\.|\[)/i.test(JSON.stringify(config))) return true;
+  const permissions = [config.permissions, ...Object.values(config.jobs ?? {}).map(job => job.permissions)];
+  if (permissions.some(value => value !== undefined && (typeof value === "string" ? value !== "read-all"
+    : !value || typeof value !== "object" || Object.values(value).some(access => !["read", "none"].includes(access))))) return true;
+  return Object.entries(config.jobs ?? {}).some(([id, job]) => "environment" in job || "secrets" in job || "uses" in job
+    || job.if === undefined && /deploy|release|publish/i.test(`${id} ${job.name ?? ""}`));
+}
+
 /** Add the missing standard CI event while preserving existing event filters,
  * comments and the complete original jobs text. Privileged or path-filtered
  * workflows require manual migration rather than silently broadening access. */
@@ -19,6 +30,7 @@ export function repairCiEvents(content: string): string | null {
       if (filters && typeof filters === "object" && ["paths", "paths-ignore"].some(key => key in filters)) return null;
     }
     if ("push" in events && "pull_request" in events) return content;
+    if (unsafeEventExpansion(document.toJS())) return null;
     const source = events.push ?? events.pull_request;
     if (source && typeof source === "object" && ["tags", "tags-ignore"].some(key => key in source)) return null;
     const branchFilters = source && typeof source === "object"
