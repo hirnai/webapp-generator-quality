@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveProjectCiPath } from "../src/project-ci-path";
 import { inspectRepo, planRepo } from "../src/plan";
@@ -64,5 +64,26 @@ test.each(["ambiguous", "privileged", "audit", "malformed", "filtered", "conditi
     expect(await resolveProjectCiPath(repo)).toBe(".github/workflows/ci.yml");
     const plan = await planRepo(repo, { profile: "minimal" });
     expect(plan.plannedFileChanges.find(change => change.path.endsWith("ci.yml"))?.action).toBe("manual");
+  });
+});
+
+
+test.each(["pull_request", "[pull_request]"])("discovers scalar and array PR event syntax: %s", async event => {
+  await withTempRepo(async repo => {
+    const pr = (await fixture()).replace(/on:\n  pull_request:\n    branches:\n      - main\n      - release\/\*\*/, `on: ${event}`);
+    await setup(repo, deployment, pr);
+    await rename(join(repo, ".github/workflows/pr-checks.yml"), join(repo, ".github/workflows/ci.yaml"));
+    expect(await resolveProjectCiPath(repo)).toBe(".github/workflows/ci.yaml");
+  });
+});
+
+test("never selects the managed deployment output path as project CI", async () => {
+  await withTempRepo(async repo => {
+    await setup(repo, deployment, await fixture());
+    await rename(join(repo, ".github/workflows/pr-checks.yml"), join(repo, ".github/workflows/deploy.yml"));
+    expect(await resolveProjectCiPath(repo)).toBe(".github/workflows/ci.yml");
+    const plan = await planRepo(repo, { profile: "minimal", deployTarget: "dokku" });
+    const paths = plan.plannedFileChanges.map(change => change.path);
+    expect(new Set(paths).size).toBe(paths.length);
   });
 });

@@ -18,7 +18,7 @@ export async function resolveProjectCiPath(repoPath: string): Promise<string> {
   }
   const candidates: string[] = [];
   for (const entry of entries) {
-    if (!entry.isFile() || !/\.ya?ml$/.test(entry.name) || entry.name === "ci.yml") continue;
+    if (!entry.isFile() || !/\.ya?ml$/.test(entry.name) || ["ci.yml", "deploy.yml"].includes(entry.name)) continue;
     const path = `.github/workflows/${entry.name}`;
     const content = await readText(join(repoPath, path));
     if (!content) continue;
