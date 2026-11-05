@@ -27,7 +27,7 @@ describe("language-neutral existing CI inspection", () => {
       const report = await inspectRepo(repo);
       expect(report.detected.hasPackageJson).toBe(false);
       expect(report.checks.find(check => check.id === "ci_workflow")?.status).toBe("pass");
-      for (const id of ["package_manager", "ci_scripts"]) expect(report.checks.find(check => check.id === id)).toMatchObject({ status: "pass", applicable: false });
+      for (const id of ["package_manager", "ci_scripts", "dependency_review"]) expect(report.checks.find(check => check.id === id)).toMatchObject({ status: "pass", applicable: false });
       expect(await readFile(join(repo, ".github/workflows/ci.yml"), "utf8")).toBe(ci);
       expect(report.plannedFileChanges).toEqual([]);
     });
@@ -51,14 +51,25 @@ describe("language-neutral existing CI inspection", () => {
     });
   });
 
+  test("does not waive an existing broken managed audit in a native repository", async () => {
+    await withTempRepo(async repo => {
+      await mkdir(join(repo, ".github/workflows"), { recursive: true });
+      await writeFile(join(repo, ".github/workflows/ci.yml"), repairCodeQualityWorkflow(workflow("cargo test"))!);
+      await writeFile(join(repo, ".github/workflows/dependency-review.yml"), "# Managed by webapp-generator quality\njobs: {}\n");
+      expect((await inspectRepo(repo)).checks.find(check => check.id === "dependency_review")).toMatchObject({ status: "warning" });
+    });
+  });
+
   test("keeps JavaScript package and version problems applicable", async () => {
     await withTempRepo(async repo => {
       await mkdir(join(repo, ".github/workflows"), { recursive: true });
       await writeFile(join(repo, ".github/workflows/ci.yml"), repairCodeQualityWorkflow(workflow("make check"))!);
       await writeJson(join(repo, "package.json"), { packageManager: "pnpm@latest" });
       expect((await inspectRepo(repo)).checks.find(check => check.id === "package_manager")).toMatchObject({ status: "warning" });
+      expect((await inspectRepo(repo)).checks.find(check => check.id === "dependency_review")).toMatchObject({ status: "missing" });
       await writeFile(join(repo, "package.json"), "{ broken json");
       expect((await inspectRepo(repo)).checks.find(check => check.id === "package_manager")).toMatchObject({ status: "warning" });
+      expect((await inspectRepo(repo)).checks.find(check => check.id === "dependency_review")).toMatchObject({ status: "missing" });
     });
   });
 });

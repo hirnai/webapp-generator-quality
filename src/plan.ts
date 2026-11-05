@@ -235,6 +235,15 @@ async function checksForFiles(
     && checks.some(check => check.id === "ci_workflow" && check.status === "pass")
     && await hasProjectCiSteps(repoPath);
 
+  if (existingNativeCi) {
+    const audit = checks.find(check => check.id === "dependency_review");
+    if (audit?.status === "missing") {
+      audit.status = "pass";
+      audit.applicable = false;
+      audit.details = "JavaScript dependency auditing is not applicable: no package.json or supported JavaScript package manager is present; native checks remain project-owned.";
+    }
+  }
+
   checks.push({
     id: "package_manager",
     title: "JavaScript package manager detection",
