@@ -1,5 +1,6 @@
 import { managedAuditPolicyDrift } from "./dependency-audit-policy";
 import { hasProjectCiSteps } from "./project-ci";
+import { resolveProjectCiPath } from "./project-ci-path";
 import { hasFullClaudeHistory, repairClaudeHistory } from "./claude-workflow-history";
 import { resolve } from "node:path";
 import { isMap, isScalar, parseDocument, type Node, type Pair, type YAMLMap } from "yaml";
@@ -146,9 +147,9 @@ export async function inspectRepoWithOptions(
 ): Promise<QualityReport> {
   const resolvedRepo = resolve(repoPath);
   const detected = await detectRepo(resolvedRepo);
-  const desiredFiles = options.deployTarget
+  const desiredFiles = await resolveCiFile(resolvedRepo, options.deployTarget
     ? [...STANDARD_FILES, deployFileForTarget(options.deployTarget)]
-    : STANDARD_FILES;
+    : STANDARD_FILES);
   const checks = await checksForFiles(resolvedRepo, detected, desiredFiles, false, options.deployTarget);
 
   checks.push({
@@ -174,7 +175,7 @@ export async function planRepo(repoPath: string, options: PlanOptions): Promise<
   const detected = await detectRepo(resolvedRepo);
   const desiredFiles = options.deploymentOnly ? [] : filesForProfile(options.profile);
   const deployFiles = options.deployTarget ? [deployFileForTarget(options.deployTarget, options.deploymentOnly)] : [];
-  const allDesiredFiles = [...desiredFiles, ...deployFiles];
+  const allDesiredFiles = await resolveCiFile(resolvedRepo, [...desiredFiles, ...deployFiles]);
   const plannedFileChanges = (await planFileChanges(resolvedRepo, detected, allDesiredFiles, true))
     .filter(change => !options.deploymentOnly || change.path === ".github/workflows/deploy.yml");
   const checks = await checksForFiles(resolvedRepo, detected, allDesiredFiles, options.profile === "secure", options.deployTarget);
@@ -196,6 +197,12 @@ export async function planRepo(repoPath: string, options: PlanOptions): Promise<
     appliedFileChanges: [],
     manualActionsNeeded,
   };
+}
+
+async function resolveCiFile(repoPath: string, files: DesiredFile[]): Promise<DesiredFile[]> {
+  if (!files.some(file => file.checkId === "ci_workflow")) return files;
+  const path = await resolveProjectCiPath(repoPath);
+  return files.map(file => file.checkId === "ci_workflow" ? { ...file, path } : file);
 }
 
 function filesForProfile(profile: Profile): DesiredFile[] {
@@ -334,7 +341,7 @@ async function planFileChanges(
         ? " The existing managed dependency-review-action workflow remains until the package-manager prerequisite is fixed."
         : " The existing custom dependency-review-action workflow is preserved and must be migrated manually."
       : "";
-    if (file.path === ".github/workflows/ci.yml" && detected.packageManagerVersionError) {
+    if (file.checkId === "ci_workflow" && detected.packageManagerVersionError) {
       changes.push({
         path: file.path,
         action: "manual",
@@ -433,8 +440,9 @@ async function planFileChanges(
   const legacyPath = ".github/workflows/file-lines.yml";
   const legacy = await readText(repoFile(repoPath, legacyPath));
   if (legacy !== null) {
-    const ci = changes.find((change) => change.path === ".github/workflows/ci.yml");
-    const nextCi = ci?.content ?? await readText(repoFile(repoPath, ".github/workflows/ci.yml"));
+    const ciPath = desiredFiles.find(file => file.checkId === "ci_workflow")?.path;
+    const ci = changes.find(change => change.path === ciPath);
+    const nextCi = ci?.content ?? (ciPath ? await readText(repoFile(repoPath, ciPath)) : null);
     const canDelete = isManagedWorkflow(legacy) && nextCi !== null && codeQualityWorkflowDrift(nextCi) === null;
     changes.push({
       path: legacyPath,

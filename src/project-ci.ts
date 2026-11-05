@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { resolveProjectCiPath } from "./project-ci-path";
 import { readText } from "./fs";
 import { selectQualityJob, type QualityJob } from "./code-quality-workflow";
 
@@ -6,7 +7,7 @@ import { selectQualityJob, type QualityJob } from "./code-quality-workflow";
  * The generator's runtime-only fallback is deliberately insufficient.
  */
 export async function hasProjectCiSteps(repoPath: string): Promise<boolean> {
-  const content = await readText(join(repoPath, ".github/workflows/ci.yml"));
+  const content = await readText(join(repoPath, await resolveProjectCiPath(repoPath)));
   if (!content) return false;
   try {
     const workflow = Bun.YAML.parse(content) as { jobs?: Record<string, QualityJob> };
