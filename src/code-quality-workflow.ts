@@ -30,7 +30,7 @@ const safeJob = (job: QualityJob | undefined) => {
 /** Keep known job IDs; otherwise choose only one unambiguous safe project job. */
 export function selectQualityJob(jobs: Record<string, QualityJob> | undefined): { id: string; job: QualityJob } | null {
   if (!jobs) return null;
-  const preferred = jobs.check ? "check" : jobs.ci ? "ci" : jobs.checks ? "checks" : null;
+  const preferred = jobs.check ? "check" : jobs.ci ? "ci" : jobs.checks ? "checks" : jobs["node-build"] ? "node-build" : null;
   if (preferred && !safeJob(jobs[preferred])) return null;
   // Keep a valid guard in its existing safe job; changing preferred job IDs must
   // not create perpetual drift or duplicate guards in otherwise compliant CI.

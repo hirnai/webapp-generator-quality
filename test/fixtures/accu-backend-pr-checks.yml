@@ -1,0 +1,179 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+      - release/**
+
+concurrency:
+  group: backend-pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-build:
+    # self-hosted labels: [self-hosted, linux, x64, ci-shared]
+    runs-on: ${{ fromJSON(vars.RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    env:
+      CI_NODE_VERSION: 20.20.2
+      NODE_ENV: production
+      FRONTEND_BASEURL: https://ci.viewtlab.local
+      APP_SECRET_KEY: ci-app-secret-key
+      DEFAULT_NEW_USER_PASSWORD: ci-default-password
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.CI_NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+          SHARP_FORCE_GLOBAL_LIBVIPS: "1"
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Unit tests
+        run: node --test src/utils/__tests__/*.node-test.js
+
+  docker-build-smoke:
+    # self-hosted labels: [self-hosted, linux, x64, be-heavy]
+    runs-on: ${{ fromJSON(vars.RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 25
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+
+      - name: Build Docker image
+        run: |
+          DOCKER_BUILDKIT=1 docker build \
+            --tag viewtlab-backend:pr-${{ github.sha }} \
+            --build-arg FRONTEND_BASEURL=https://ci.viewtlab.local \
+            --build-arg APP_SECRET_KEY=ci-app-secret-key \
+            --build-arg DEFAULT_NEW_USER_PASSWORD=ci-default-password \
+            .
+
+      - name: Smoke test container
+        run: |
+          set -euo pipefail
+          RUN_SUFFIX=${{ github.run_id }}-${{ github.run_attempt }}
+          NET=viewtlab-backend-pr-net-${RUN_SUFFIX}
+          NAME=viewtlab-backend-pr-smoke-${RUN_SUFFIX}
+          DB=mysql-pr-smoke-${RUN_SUFFIX}
+          IMAGE=viewtlab-backend:pr-${{ github.sha }}
+
+          cleanup() {
+            docker rm -f "$DB" >/dev/null 2>&1 || true
+            docker rm -f "$NAME" >/dev/null 2>&1 || true
+            docker network rm "$NET" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker network create "$NET" >/dev/null
+
+          docker run -d --name "$DB" --network "$NET" \
+            -e MYSQL_ROOT_PASSWORD=root \
+            -e MYSQL_DATABASE=strapi \
+            -e MYSQL_USER=strapi \
+            -e MYSQL_PASSWORD=strapi \
+            mysql:8.0 >/dev/null
+
+          DB_READY=0
+          for _ in $(seq 1 60); do
+            if docker exec "$DB" mysqladmin ping -h 127.0.0.1 -uroot -proot --silent >/dev/null 2>&1; then
+              DB_READY=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$DB_READY" -ne 1 ]; then
+            echo "MySQL did not become ready in time"
+            docker logs "$DB" || true
+            exit 1
+          fi
+
+          APP_DB_READY=0
+          for _ in $(seq 1 60); do
+            if docker exec "$DB" mysql -h 127.0.0.1 -ustrapi -pstrapi -D strapi -e "SELECT 1" >/dev/null 2>&1; then
+              APP_DB_READY=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$APP_DB_READY" -ne 1 ]; then
+            echo "MySQL app database/user did not become ready in time"
+            docker logs "$DB" || true
+            exit 1
+          fi
+
+          docker run -d --name "$NAME" --network "$NET" \
+            -e NODE_ENV=production \
+            -e HOST=0.0.0.0 \
+            -e PORT=1337 \
+            -e APP_KEYS=prKeyA,prKeyB \
+            -e JWT_SECRET=pr-jwt-secret \
+            -e ADMIN_JWT_SECRET=pr-admin-jwt-secret \
+            -e API_TOKEN_SALT=pr-api-token-salt \
+            -e TRANSFER_TOKEN_SALT=pr-transfer-token-salt \
+            -e FRONTEND_BASEURL=https://ci.viewtlab.local \
+            -e APP_SECRET_KEY=ci-app-secret-key \
+            -e DEFAULT_NEW_USER_PASSWORD=ci-default-password \
+            -e DATABASE_CLIENT=mysql2 \
+            -e DATABASE_HOST="$DB" \
+            -e DATABASE_PORT=3306 \
+            -e DATABASE_NAME=strapi \
+            -e DATABASE_USERNAME=strapi \
+            -e DATABASE_PASSWORD=strapi \
+            "$IMAGE" >/dev/null
+
+          docker exec "$NAME" sh -lc '/usr/bin/chrome --version'
+
+          probe_status() {
+            docker exec "$NAME" node -e '
+              const http = require("http");
+              const req = http.request(
+                { hostname: "127.0.0.1", port: 1337, path: "/api/v1/version", method: "GET", timeout: 2000 },
+                (res) => { process.stdout.write(String(res.statusCode || "")); process.exit(0); }
+              );
+              req.on("error", () => { process.stdout.write("000"); process.exit(0); });
+              req.on("timeout", () => { req.destroy(); process.stdout.write("000"); process.exit(0); });
+              req.end();
+            ' 2>/dev/null || echo "000"
+          }
+
+          READY_CODE=""
+          for _ in $(seq 1 180); do
+            if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" != "true" ]; then
+              echo "App container exited before readiness"
+              docker logs "$NAME" || true
+              exit 1
+            fi
+            READY_CODE="$(probe_status)"
+            case "$READY_CODE" in
+              2*|3*|4*)
+                break
+                ;;
+            esac
+            sleep 2
+          done
+
+          case "$READY_CODE" in
+            2*|3*|4*)
+              :
+              ;;
+            *)
+              echo "API did not become ready (last /api/v1/version code: $READY_CODE)"
+              docker inspect "$NAME" || true
+              docker logs "$NAME" || true
+              exit 1
+              ;;
+          esac
