@@ -1,3 +1,4 @@
+import { repairCiEvents } from "./ci-events";
 import { renderFileLinesSteps } from "./file-lines-workflow";
 
 const START = "      # BEGIN managed source file limit\n";
@@ -7,8 +8,20 @@ export const managedFileLinesSteps = () => START + renderFileLinesSteps() + END;
 type Step = { name?: string; run?: unknown; uses?: string; if?: unknown; with?: { "sparse-checkout"?: unknown; path?: unknown; repository?: unknown; ref?: unknown } };
 export type QualityJob = { "continue-on-error"?: unknown; if?: unknown; strategy?: unknown; steps?: Step[] };
 
+function safeStrategy(strategy: unknown): boolean {
+  if (strategy === undefined) return true;
+  if (!strategy || typeof strategy !== "object") return false;
+  const matrix = (strategy as { matrix?: unknown }).matrix;
+  if (!matrix || typeof matrix !== "object" || Array.isArray(matrix)) return false;
+  const axes = Object.entries(matrix);
+  return axes.length > 0 && axes.every(([key, values]) => !["include", "exclude"].includes(key)
+    && Array.isArray(values) && values.length > 0
+    && values.every(value => typeof value === "number" || typeof value === "boolean"
+      || typeof value === "string" && !value.includes("${{")));
+}
+
 const safeJob = (job: QualityJob | undefined) => {
-  if (!job || job.if !== undefined || job["continue-on-error"] !== undefined || job.strategy || !Array.isArray(job.steps)) return false;
+  if (!job || job.if !== undefined || job["continue-on-error"] !== undefined || !safeStrategy(job.strategy) || !Array.isArray(job.steps)) return false;
   const checkout = job.steps.find(step => typeof step?.uses === "string" && step.uses.startsWith("actions/checkout@"));
   return Boolean(checkout && checkout.if === undefined && !checkout.with?.path && !checkout.with?.repository
     && !checkout.with?.ref && checkout.with?.["sparse-checkout"] === undefined);
@@ -17,7 +30,13 @@ const safeJob = (job: QualityJob | undefined) => {
 /** Keep known job IDs; otherwise choose only one unambiguous safe project job. */
 export function selectQualityJob(jobs: Record<string, QualityJob> | undefined): { id: string; job: QualityJob } | null {
   if (!jobs) return null;
-  const preferred = jobs.check ? "check" : jobs.ci ? "ci" : null;
+  const preferred = jobs.check ? "check" : jobs.ci ? "ci" : jobs.checks ? "checks" : null;
+  if (preferred && !safeJob(jobs[preferred])) return null;
+  // Keep a valid guard in its existing safe job; changing preferred job IDs must
+  // not create perpetual drift or duplicate guards in otherwise compliant CI.
+  const guarded = Object.entries(jobs).find(([id, job]) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && safeJob(job)
+    && job.steps?.some(step => typeof step.run === "string" && step.run.includes("QUALITY_FILE_LINES")));
+  if (guarded) return { id: guarded[0], job: guarded[1] };
   const candidates = preferred ? [[preferred, jobs[preferred]] as const] : Object.entries(jobs);
   const eligible = candidates.filter(([id, job]) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && safeJob(job));
   return eligible.length === 1 ? { id: eligible[0]![0], job: eligible[0]![1]! } : null;
@@ -25,23 +44,13 @@ export function selectQualityJob(jobs: Record<string, QualityJob> | undefined): 
 
 /** Patch one safely selected unconditional CI job; preserve custom steps and job IDs. */
 export function repairCodeQualityWorkflow(content: string): string | null {
-  let workflow: { on?: Record<string, unknown>; jobs?: Record<string, QualityJob> };
-  try {
-    workflow = Bun.YAML.parse(content) as typeof workflow;
-  } catch {
-    return null;
-  }
-  if (!workflow?.jobs || !workflow.on || typeof workflow.on !== "object" || !("pull_request" in workflow.on) || !("push" in workflow.on)) return null;
-  for (const event of ["pull_request", "push"]) {
-    const filters = workflow.on[event];
-    if (filters && typeof filters === "object" &&
-        ["paths", "paths-ignore"].some((key) => key in filters)) return null;
-  }
+  const normalized = repairCiEvents(content);
+  if (!normalized) return null;
+  const workflow = Bun.YAML.parse(normalized) as { jobs?: Record<string, QualityJob> };
   const selected = selectQualityJob(workflow.jobs);
   if (!selected) return null;
   const jobId = selected.id;
-  if (!/^name: (?:CI|Code Quality)[ \t]*$/m.test(content)) return null;
-  const renamed = content.replace(/^name: (?:CI|Code Quality)[ \t]*$/m, "name: Code Quality");
+  const renamed = normalized.replace(/^name: CI[ \t]*$/m, "name: Code Quality");
   const jobPattern = new RegExp(`(^  ${jobId}:\\n)([\\s\\S]*?)(?=^  [A-Za-z0-9_-]+:|$(?![\\s\\S]))`, "m");
   const match = renamed.match(jobPattern);
   if (!match) return null;
@@ -62,7 +71,10 @@ export function repairCodeQualityWorkflow(content: string): string | null {
 }
 
 export function codeQualityWorkflowDrift(content: string): string | null {
-  return repairCodeQualityWorkflow(content) === content
+  const repaired = repairCodeQualityWorkflow(content);
+  return repaired === content
     ? null
-    : "CI must include the managed source-file limit in the Code Quality workflow.";
+    : repaired === null
+      ? "CI requires manual migration: no safe, unambiguous job/event layout was found for the managed source-file limit. Existing jobs and triggers were preserved."
+      : "CI must run the managed source-file limit on pull requests and pushes; apply can repair this workflow without replacing project checks.";
 }

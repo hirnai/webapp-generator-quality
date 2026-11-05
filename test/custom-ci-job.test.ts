@@ -34,7 +34,7 @@ describe("custom project CI job selection", () => {
   });
 
   test.each([
-    "    if: false\n", "    continue-on-error: true\n", "    strategy:\n      matrix:\n        python: [3.12]\n"
+    "    if: false\n", "    continue-on-error: true\n", "    strategy:\n      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}\n"
   ])("does not relax job safety: %s", restriction => {
     expect(repairCodeQualityWorkflow(ci.replace("  repo-checks:\n", "  repo-checks:\n" + restriction))).toBeNull();
   });
