@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     name: check
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64]
 
     steps:
       - name: Checkout
