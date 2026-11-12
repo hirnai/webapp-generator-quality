@@ -128,8 +128,7 @@ function deployFileForTarget(target: DeployTarget, strict = false): DesiredFile 
       drift: (content, detected) => dokkuDeployWorkflowDrift(content, detected, strict),
       repair: (content, detected) => {
         if (!isManagedWorkflow(content)) return null;
-        const patched = content.replace(/^      - CI$/m, "      - Code Quality");
-        return dokkuDeployWorkflowDrift(patched, detected) ? renderDokkuDeployWorkflow(detected) : patched;
+        return dokkuDeployWorkflowDrift(content, detected) ? renderDokkuDeployWorkflow(detected) : content;
       },
     };
   }
@@ -421,22 +420,6 @@ async function planFileChanges(
     });
   }
 
-  // Renaming CI must also migrate an existing managed deployment trigger,
-  // even when deployment creation was not explicitly requested.
-  const ciChange = changes.find((change) => change.path === ".github/workflows/ci.yml");
-  if (ciChange?.content && !changes.some((change) => change.path === ".github/workflows/deploy.yml")) {
-    const deployPath = ".github/workflows/deploy.yml";
-    const deploy = await readText(repoFile(repoPath, deployPath));
-    if (deploy && isManagedWorkflow(deploy) && /^      - CI$/m.test(deploy)) {
-      changes.push({
-        path: deployPath, action: "update", status: "planned",
-        details: "Follow the renamed Code Quality workflow before deploying.",
-        content: deploy.replace(/^      - CI$/m, "      - Code Quality"),
-        previousContent: deploy,
-      });
-    }
-  }
-
   const legacyPath = ".github/workflows/file-lines.yml";
   const legacy = await readText(repoFile(repoPath, legacyPath));
   if (legacy !== null) {
@@ -477,24 +460,18 @@ function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack, stri
   if (!strict && !isManagedWorkflow(content)) return null;
 
   const issues: string[] = [];
-  if (/^      - CI$/m.test(content)) issues.push("Code Quality workflow trigger");
-  if (!/workflow_run:/m.test(content)) issues.push("CI-gated `workflow_run` trigger");
-  if (!/github\.event\.workflow_run\.event\s*==\s*['"]push['"]/m.test(content)) issues.push("push-event check");
-  if (!/github\.event\.workflow_run\.head_repository\.full_name\s*==\s*github\.repository/m.test(content)) {
-    issues.push("same-repository check");
-  }
+  if (!/\n  push:\s*\n    branches:\s*\n/m.test(content)) issues.push("default-branch push trigger");
   const yamlBranch = `'${detected.defaultBranch.replace(/'/g, "''")}'`;
   const shellBranch = `'${detected.defaultBranch.replace(/'/g, "'\\''")}'`;
   if (!new RegExp(`^    branches:\\s*\\n      - ${escapeRegExp(yamlBranch)}\\s*$`, "m").test(content)) {
     issues.push("default-branch trigger filter");
   }
-  if (!new RegExp(`github\\.event\\.workflow_run\\.head_branch\\s*==\\s*${escapeRegExp(yamlBranch)}`, "m").test(content)) {
-    issues.push("default-branch check");
-  }
   if (!new RegExp(`^\\s*branch=${escapeRegExp(shellBranch)}\\s*$`, "m").test(content)) {
     issues.push("freshness-check branch");
   }
-  if (!/git ls-remote origin ["']refs\/heads\/\$branch["']/m.test(content)
+  if (!/if: github\.event_name == 'push'/m.test(content)
+    || !/candidate_sha="\$\{\{ github\.sha \}\}"/m.test(content)
+    || !/git ls-remote origin ["']refs\/heads\/\$branch["']/m.test(content)
     || !/if \[ ["']\$candidate_sha["'] != ["']\$current_sha["'] \]; then/m.test(content)) {
     issues.push("current-head check");
   }

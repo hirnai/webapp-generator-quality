@@ -183,7 +183,8 @@ describe("applyRepo", () => {
       );
       expect(deploy).toContain("name: Deploy");
       expect(deploy).toContain("name: Deploy to Dokku");
-      expect(deploy).toContain("workflow_run:");
+      expect(deploy).toContain("  push:");
+      expect(deploy).not.toContain("workflow_run:");
       expect(deploy).toContain("fetch-depth: 0");
       expect(deploy).toContain("DOKKU_HOST");
       expect(deploy).toContain("DOKKU_APP");
@@ -253,7 +254,7 @@ describe("applyRepo", () => {
     });
   });
 
-  test("updates a previously generated Dokku workflow with the automatic deploy safety gates", async () => {
+  test("updates a previously generated Dokku workflow to deploy independently of CI", async () => {
     await withTempRepo(async (repoPath) => {
       await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
       await writeFile(join(repoPath, ".github", "workflows", "deploy.yml"), [
@@ -292,9 +293,10 @@ describe("applyRepo", () => {
         action: "update",
         status: "applied",
       }));
-      expect(deploy).toContain("github.event.workflow_run.event == 'push'");
-      expect(deploy).toContain("github.event.workflow_run.head_repository.full_name == github.repository");
-      expect(deploy).toContain("github.event.workflow_run.head_branch == 'main'");
+      expect(deploy).toContain("  push:");
+      expect(deploy).not.toContain("workflow_run:");
+      expect(deploy).not.toContain("conclusion == 'success'");
+      expect(deploy).toContain("if: github.event_name == 'push'");
       expect(deploy).toContain("git ls-remote origin \"refs/heads/$branch\"");
     });
   });
@@ -338,7 +340,6 @@ describe("applyRepo", () => {
         status: "applied",
       }));
       expect(deploy).toContain("      - 'trunk'");
-      expect(deploy).toContain("github.event.workflow_run.head_branch == 'trunk'");
       expect(deploy).toContain("branch='trunk'");
       expect(deploy).not.toContain("'main'");
     });
