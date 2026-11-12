@@ -47,6 +47,7 @@ These commands manage only `.github/workflows/deploy.yml`. Inspection also reads
 Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku on every push to the repository default branch, independently of Code Quality results. Pull requests do not deploy.
 The workflow force-updates the Dokku app ref, treating GitHub as the source of truth and Dokku git history as deployment state.
 Automatic deploys run directly for pushes to the resolved default branch and verify that the candidate commit is still the current branch head at deploy time, so a stale queued run cannot force a rollback. Manual `workflow_dispatch` runs are authorized separately (by the repository-write access GitHub already requires) and can target an explicit `ref`.
+Because Code Quality does not gate deployment, protect the default branch with required checks and PR-only merges if failing changes must not reach Dokku.
 
 The generated workflow expects repository configuration:
 

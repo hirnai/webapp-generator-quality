@@ -100,7 +100,7 @@ describe("unified code quality", () => {
     });
   });
 
-  test("checkout block scalars stay intact and renaming CI does not affect deployment", async () => {
+  test("checkout block scalars stay intact and plain apply migrates managed deployment off CI", async () => {
     await withTempRepo(async (repoPath) => {
       await mkdir(join(repoPath, ".github/workflows"), { recursive: true });
       const ci = renderCiWorkflow(await detectRepo(repoPath))
@@ -115,8 +115,10 @@ describe("unified code quality", () => {
       expect(updated.jobs.check.steps[0].with["ssh-key"]).toBe("src\ntest\n");
       expect(updated.jobs.check.steps[1].name).toBe("Setup Node");
       expect(updated.jobs.check.steps[1].with["node-version"]).toBe(26);
-      expect(await readFile(join(repoPath, ".github/workflows/deploy.yml"), "utf8"))
-        .toBe(deploy);
+      const updatedDeploy = await readFile(join(repoPath, ".github/workflows/deploy.yml"), "utf8");
+      expect(updatedDeploy).toContain("  push:");
+      expect(updatedDeploy).not.toContain("workflow_run:");
+      expect(updatedDeploy).not.toContain("Code Quality");
     });
   });
 

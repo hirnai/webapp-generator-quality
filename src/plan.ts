@@ -420,6 +420,21 @@ async function planFileChanges(
     });
   }
 
+  // Keep existing managed Dokku workflows current even when callers do not
+  // request deployment setup again. This migrates old CI-completion triggers.
+  if (!changes.some((change) => change.path === ".github/workflows/deploy.yml")) {
+    const deployPath = ".github/workflows/deploy.yml";
+    const deploy = await readText(repoFile(repoPath, deployPath));
+    if (deploy && isManagedWorkflow(deploy) && dokkuDeployWorkflowDrift(deploy, detected)) {
+      changes.push({
+        path: deployPath, action: "update", status: "planned",
+        details: "Migrate the managed Dokku workflow to deploy directly on default-branch pushes.",
+        content: renderDokkuDeployWorkflow(detected),
+        previousContent: deploy,
+      });
+    }
+  }
+
   const legacyPath = ".github/workflows/file-lines.yml";
   const legacy = await readText(repoFile(repoPath, legacyPath));
   if (legacy !== null) {
@@ -461,6 +476,7 @@ function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack, stri
 
   const issues: string[] = [];
   if (!/\n  push:\s*\n    branches:\s*\n/m.test(content)) issues.push("default-branch push trigger");
+  if (/^  workflow_run:/m.test(content)) issues.push("absence of workflow completion trigger");
   const yamlBranch = `'${detected.defaultBranch.replace(/'/g, "''")}'`;
   const shellBranch = `'${detected.defaultBranch.replace(/'/g, "'\\''")}'`;
   if (!new RegExp(`^    branches:\\s*\\n      - ${escapeRegExp(yamlBranch)}\\s*$`, "m").test(content)) {
