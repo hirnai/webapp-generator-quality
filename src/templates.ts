@@ -103,17 +103,13 @@ export function renderDokkuDeployWorkflow(detected: DetectedStack): string {
 name: Deploy
 
 on:
-  workflow_run:
-    workflows:
-      - Code Quality
-    types:
-      - completed
+  push:
     branches:
       - ${defaultBranch}
   workflow_dispatch:
     inputs:
       ref:
-        description: Git ref to deploy. Defaults to the current default-branch head. Manual dispatch is authorized by repository write access and bypasses the automatic push/same-repository/current-head checks below.
+        description: Git ref to deploy. Defaults to the current default-branch head. Manual dispatch is authorized by repository write access and may target an explicit ref.
         required: false
         type: string
 
@@ -127,17 +123,6 @@ concurrency:
 jobs:
   deploy:
     name: Deploy to Dokku
-    # Automatic deploys trust only a successful Code Quality run triggered by a push
-    # (never pull_request) from this repository (never a fork) on the default branch.
-    # A matching branch name alone is not enough: a fork can name a branch identically.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.head_branch == ${defaultBranch}
-      )
     runs-on: ubuntu-latest
     env:
       DOKKU_HOST: \${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}
@@ -147,14 +132,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: \${{ github.event.inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+          ref: \${{ github.event.inputs.ref || github.sha }}
           fetch-depth: 0
 
       - name: Verify candidate commit is still the current default-branch head
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'push'
         run: |
           branch=${shellSingleQuoted(detected.defaultBranch)}
-          candidate_sha="\${{ github.event.workflow_run.head_sha }}"
+          candidate_sha="\${{ github.sha }}"
           current_sha="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
           if [ "$candidate_sha" != "$current_sha" ]; then
             echo "::error::Refusing to deploy $candidate_sha: $branch is now at $current_sha. This run is stale (an out-of-order completion or a rerun of an old run) and would roll production back." >&2

@@ -187,15 +187,16 @@ describe("templates", () => {
     expect(workflow).toContain("actions: read");
   });
 
-  test("renders Dokku CD workflow gated by CI on the default branch", () => {
+  test("renders Dokku CD workflow on default-branch pushes without waiting for CI", () => {
     const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: "master" });
 
     expect(workflow).toContain("name: Deploy");
     expect(workflow).toContain("name: Deploy to Dokku");
-    expect(workflow).toContain("workflow_run:");
-    expect(workflow).toContain("      - Code Quality");
+    expect(workflow).toContain("  push:");
+    expect(workflow).not.toContain("workflow_run:");
+    expect(workflow).not.toContain("Code Quality");
     expect(workflow).toContain("      - 'master'");
-    expect(workflow).toContain("github.event.workflow_run.conclusion == 'success'");
+    expect(workflow).not.toContain("conclusion == 'success'");
     expect(workflow).toContain("fetch-depth: 0");
     expect(workflow).toContain("DOKKU_HOST: ${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}");
     expect(workflow).toContain("DOKKU_APP: ${{ vars.DOKKU_APP || secrets.DOKKU_APP }}");
@@ -205,21 +206,21 @@ describe("templates", () => {
     expect(workflow).toContain("git push --force dokku HEAD:master");
   });
 
-  test("gates automatic Dokku deploy on a same-repository push to the default branch", () => {
+  test("deploys automatically from pushes to the default branch", () => {
     const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: "master" });
 
-    expect(workflow).toContain("github.event.workflow_run.event == 'push'");
-    expect(workflow).toContain("github.event.workflow_run.head_repository.full_name == github.repository");
-    expect(workflow).toContain("github.event.workflow_run.head_branch == 'master'");
+    expect(workflow).toContain("  push:");
+    expect(workflow).not.toContain("github.event.workflow_run");
   });
 
   test("verifies the candidate commit is still the current default-branch head before deploying", () => {
     const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: "master" });
 
     expect(workflow).toContain("Verify candidate commit is still the current default-branch head");
-    expect(workflow).toContain("if: github.event_name == 'workflow_run'");
+    expect(workflow).toContain("if: github.event_name == 'push'");
     expect(workflow).toContain("branch='master'");
     expect(workflow).toContain('git ls-remote origin "refs/heads/$branch"');
+    expect(workflow).toContain('candidate_sha="${{ github.sha }}"');
     expect(workflow).toContain('if [ "$candidate_sha" != "$current_sha" ]; then');
     expect(workflow).toContain("exit 1");
   });
@@ -243,8 +244,8 @@ describe("templates", () => {
     expect(workflow).toContain("workflow_dispatch:");
     expect(workflow).toContain("inputs:");
     expect(workflow).toContain("ref:");
-    expect(workflow).toContain("ref: ${{ github.event.inputs.ref || github.event.workflow_run.head_sha || github.sha }}");
-    expect(workflow).toContain("github.event_name == 'workflow_dispatch'");
+    expect(workflow).toContain("ref: ${{ github.event.inputs.ref || github.sha }}");
+    expect(workflow).not.toContain("conclusion == 'success'");
   });
 
   test("quotes default branch names that would otherwise be unsafe plain YAML scalars", () => {
