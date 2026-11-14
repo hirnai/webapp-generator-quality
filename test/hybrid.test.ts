@@ -40,7 +40,7 @@ describe("hybrid prerequisite inspection", () => {
     ["dry-run apply", { command: "apply", dryRun: true, report: { plannedFileChanges: [], appliedFileChanges: [] } }, false],
     ["plan", { command: "plan", dryRun: false, report: { plannedFileChanges: [], appliedFileChanges: [] } }, false],
   ])("attaches prerequisite evidence only for %s", (_label, input, expected) => {
-    expect(shouldAttachHybridPrerequisite(input)).toBe(expected);
+    expect(shouldAttachHybridPrerequisite(input as Parameters<typeof shouldAttachHybridPrerequisite>[0])).toBe(expected);
   });
 
   test("attests an unmarked workflow with the pinned issue-comment route and secret metadata", async () => {
