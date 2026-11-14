@@ -3,7 +3,7 @@ import { hasProjectCiSteps } from "./project-ci";
 import { resolveProjectCiPath } from "./project-ci-path";
 import { hasFullClaudeHistory, repairClaudeHistory } from "./claude-workflow-history";
 import { resolve } from "node:path";
-import { isMap, isScalar, parseDocument, type Node, type Pair, type YAMLMap } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument, type Node, type Pair, type YAMLMap } from "yaml";
 import { detectRepo } from "./detect";
 import { readText, repoFile } from "./fs";
 import { codeQualityWorkflowDrift, repairCodeQualityWorkflow } from "./code-quality-workflow";
@@ -475,13 +475,9 @@ function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack, stri
   if (!strict && !isManagedWorkflow(content)) return null;
 
   const issues: string[] = [];
-  if (!/\n  push:\s*\n    branches:\s*\n/m.test(content)) issues.push("default-branch push trigger");
+  if (!hasDefaultBranchPushTrigger(content, detected.defaultBranch)) issues.push("default-branch push trigger");
   if (/^  workflow_run:/m.test(content)) issues.push("absence of workflow completion trigger");
-  const yamlBranch = `'${detected.defaultBranch.replace(/'/g, "''")}'`;
   const shellBranch = `'${detected.defaultBranch.replace(/'/g, "'\\''")}'`;
-  if (!new RegExp(`^    branches:\\s*\\n      - ${escapeRegExp(yamlBranch)}\\s*$`, "m").test(content)) {
-    issues.push("default-branch trigger filter");
-  }
   if (!new RegExp(`^\\s*branch=${escapeRegExp(shellBranch)}\\s*$`, "m").test(content)) {
     issues.push("freshness-check branch");
   }
@@ -501,6 +497,21 @@ function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack, stri
   return issues.length
     ? `.github/workflows/deploy.yml is missing ${issues.join(", ")}.`
     : null;
+}
+
+/** Compare the trigger value as YAML data; quoting style is not workflow drift. */
+function hasDefaultBranchPushTrigger(content: string, defaultBranch: string): boolean {
+  const document = parseDocument(content, { uniqueKeys: true });
+  if (document.errors.length) return false;
+  const triggers = document.get("on", true);
+  if (!isMap(triggers)) return false;
+  const push = triggers.get("push", true);
+  if (!isMap(push)) return false;
+  const branches = push.get("branches", true);
+  return isScalar(branches)
+    ? branches.value === defaultBranch
+    : isSeq(branches) && branches.items.length === 1
+      && isScalar(branches.items[0]) && branches.items[0].value === defaultBranch;
 }
 
 function escapeRegExp(value: string): string {
