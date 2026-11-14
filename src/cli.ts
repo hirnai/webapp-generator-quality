@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { deploymentReport } from "./deployment";
-import { inspectHybridPrerequisite } from "./hybrid";
+import { inspectHybridPrerequisite, shouldAttachHybridPrerequisite } from "./hybrid";
 import { applyRepo } from "./apply";
 import { applyGitHubPolicy, inspectGitHubPolicy, planGitHubPolicy } from "./github";
 import { inspectRepoWithOptions, planRepo } from "./plan";
@@ -60,12 +60,11 @@ async function main(argv: string[]): Promise<void> {
   // Include this evidence on inspect reports and no-op apply reports only.
   // A changing apply must be merged and inspected again before it can be
   // treated as ready.
-  const applyMadeNoChanges = args.command === "apply"
-    && Array.isArray(report.plannedFileChanges)
-    && report.plannedFileChanges.length === 0
-    && Array.isArray(report.appliedFileChanges)
-    && report.appliedFileChanges.length === 0;
-  const shouldInspectPrerequisite = args.command === "inspect" || (!args.dryRun && applyMadeNoChanges);
+  const shouldInspectPrerequisite = shouldAttachHybridPrerequisite({
+    command: args.command,
+    dryRun: args.dryRun,
+    report,
+  });
   const evidence = shouldInspectPrerequisite ? await inspectHybridPrerequisite(args.repo) : {};
   process.stdout.write(`${JSON.stringify({ ...report, ...evidence }, null, 2)}\n`);
 }

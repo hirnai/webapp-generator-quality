@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { inspectHybridPrerequisite } from "../src/hybrid";
+import { inspectHybridPrerequisite, shouldAttachHybridPrerequisite } from "../src/hybrid";
 
 const sha = "a".repeat(40);
 const workflow = `name: Claude Code
@@ -22,6 +22,16 @@ const responses = (value = workflow) => [
 ];
 
 describe("hybrid prerequisite inspection", () => {
+  test.each([
+    ["inspect", { command: "inspect", dryRun: false, report: {} }, true],
+    ["no-op apply", { command: "apply", dryRun: false, report: { plannedFileChanges: [], appliedFileChanges: [] } }, true],
+    ["apply with changes", { command: "apply", dryRun: false, report: { plannedFileChanges: [{}], appliedFileChanges: [{}] } }, false],
+    ["dry-run apply", { command: "apply", dryRun: true, report: { plannedFileChanges: [], appliedFileChanges: [] } }, false],
+    ["plan", { command: "plan", dryRun: false, report: { plannedFileChanges: [], appliedFileChanges: [] } }, false],
+  ])("attaches prerequisite evidence only for %s", (_label, input, expected) => {
+    expect(shouldAttachHybridPrerequisite(input)).toBe(expected);
+  });
+
   test("attests an unmarked workflow with the pinned issue-comment route and secret metadata", async () => {
     const values = responses();
     const commands: string[][] = [];

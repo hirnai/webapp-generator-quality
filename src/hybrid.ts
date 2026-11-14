@@ -4,6 +4,19 @@ import { GitHubClient, isRecord } from "./github-client";
 
 type Runner = (args: string[], cwd: string) => Promise<string>;
 
+export const shouldAttachHybridPrerequisite = (input: {
+  command: string
+  dryRun: boolean
+  report: unknown
+}) => {
+  if (input.command === "inspect") return true;
+  if (input.command !== "apply" || input.dryRun || !isRecord(input.report)) return false;
+  return Array.isArray(input.report.plannedFileChanges)
+    && input.report.plannedFileChanges.length === 0
+    && Array.isArray(input.report.appliedFileChanges)
+    && input.report.appliedFileChanges.length === 0;
+};
+
 /** Optional remote evidence; local quality checks remain usable without GitHub access. */
 export async function inspectHybridPrerequisite(repoPath: string, githubClient?: GitHubClient | Runner) {
   try {
@@ -44,7 +57,8 @@ export async function inspectHybridPrerequisite(repoPath: string, githubClient?:
         && isRecord(step.with)
         && /^\$\{\{\s*secrets\.CLAUDE_CODE_OAUTH_TOKEN\s*\}\}$/.test(String(step.with.claude_code_oauth_token ?? ""))));
     // This verifies the issue-comment route and action/secret wiring. The
-    // ownership marker remains relevant only to whether Apply may rewrite it.
+    // ownership marker remains relevant only to whether Apply may rewrite it;
+    // expression-based job conditions are not evaluated here.
     if (!supportsIssueComments || !hasClaudeAction) return {};
     // Only retrieve metadata, never a credential value. Missing permission fails closed.
     const secret = await client.apiJson([`repos/${fullName}/actions/secrets/CLAUDE_CODE_OAUTH_TOKEN`], "secret metadata", isRecord);
