@@ -21,11 +21,13 @@ export async function inspectHybridPrerequisite(repoPath: string, githubClient?:
     const sha = commit.sha;
     if (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)) return {};
     // Pin the workflow read to the exact default-branch commit being attested.
-    const file = await client.apiJson([`repos/${fullName}/contents/.github/workflows/claude.yml?ref=${sha}`], "managed workflow", isRecord);
+    const file = await client.apiJson([`repos/${fullName}/contents/.github/workflows/claude.yml?ref=${sha}`], "Claude workflow", isRecord);
     if (file.encoding !== "base64" || typeof file.content !== "string") return {};
     const workflow = Buffer.from(file.content, "base64").toString("utf8");
-    if (!workflow.includes("Managed by webapp-generator quality")
-      || !/^\s*-?\s*uses:\s*anthropics\/claude-code-action@/m.test(workflow)
+    // Existing, user-maintained Claude workflows are valid prerequisites too.
+    // The ownership marker controls whether Apply may rewrite a workflow; it
+    // must not prevent Check from recognizing a working integration.
+    if (!/^\s*-?\s*uses:\s*anthropics\/claude-code-action@/m.test(workflow)
       || !/^\s*claude_code_oauth_token:\s*\$\{\{\s*secrets\.CLAUDE_CODE_OAUTH_TOKEN\s*\}\}/m.test(workflow)) return {};
     // Only retrieve metadata, never a credential value. Missing permission fails closed.
     const secret = await client.apiJson([`repos/${fullName}/actions/secrets/CLAUDE_CODE_OAUTH_TOKEN`], "secret metadata", isRecord);
