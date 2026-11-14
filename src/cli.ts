@@ -57,12 +57,15 @@ async function main(argv: string[]): Promise<void> {
         ? await planRepo(args.repo, { profile: args.profile ?? "standard", includeContent: true, deployTarget: args.deployTarget })
         : await applyRepo(args.repo, args.profile ?? "standard", args.dryRun, args.deployTarget);
 
-  // Apply reports are consumed by the control plane as well as inspect
-  // reports. Include the same read-only default-branch evidence so a no-op
-  // apply can certify an already configured integration. When Apply changes
-  // files, this still attests only the current default branch; the merged
-  // result must be inspected again before it becomes ready.
-  const shouldInspectPrerequisite = args.command === "inspect" || (args.command === "apply" && !args.dryRun);
+  // Include this evidence on inspect reports and no-op apply reports only.
+  // A changing apply must be merged and inspected again before it can be
+  // treated as ready.
+  const applyMadeNoChanges = args.command === "apply"
+    && Array.isArray(report.plannedFileChanges)
+    && report.plannedFileChanges.length === 0
+    && Array.isArray(report.appliedFileChanges)
+    && report.appliedFileChanges.length === 0;
+  const shouldInspectPrerequisite = args.command === "inspect" || (!args.dryRun && applyMadeNoChanges);
   const evidence = shouldInspectPrerequisite ? await inspectHybridPrerequisite(args.repo) : {};
   process.stdout.write(`${JSON.stringify({ ...report, ...evidence }, null, 2)}\n`);
 }

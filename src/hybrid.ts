@@ -30,9 +30,13 @@ export async function inspectHybridPrerequisite(repoPath: string, githubClient?:
     const events = document.on;
     const supportsIssueComments = Array.isArray(events)
       ? events.includes("issue_comment")
-      : isRecord(events) && Object.hasOwn(events, "issue_comment");
+      : typeof events === "string"
+        ? events.trim() === "issue_comment"
+        : isRecord(events) && Object.hasOwn(events, "issue_comment");
     const jobs = isRecord(document.jobs) ? Object.values(document.jobs) : [];
     const hasClaudeAction = jobs.some((job) => isRecord(job)
+      && job.if !== false
+      && !(typeof job.if === "string" && job.if.trim().toLowerCase() === "false")
       && Array.isArray(job.steps)
       && job.steps.some((step) => isRecord(step)
         && typeof step.uses === "string"
