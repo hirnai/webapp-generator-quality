@@ -62,7 +62,8 @@ async function main(argv: string[]): Promise<void> {
   // apply can certify an already configured integration. When Apply changes
   // files, this still attests only the current default branch; the merged
   // result must be inspected again before it becomes ready.
-  const evidence = args.command === "plan" ? {} : await inspectHybridPrerequisite(args.repo);
+  const shouldInspectPrerequisite = args.command === "inspect" || (args.command === "apply" && !args.dryRun);
+  const evidence = shouldInspectPrerequisite ? await inspectHybridPrerequisite(args.repo) : {};
   process.stdout.write(`${JSON.stringify({ ...report, ...evidence }, null, 2)}\n`);
 }
 

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { GitHubClient, isRecord } from "./github-client";
 
 type Runner = (args: string[], cwd: string) => Promise<string>;
@@ -24,11 +25,23 @@ export async function inspectHybridPrerequisite(repoPath: string, githubClient?:
     const file = await client.apiJson([`repos/${fullName}/contents/.github/workflows/claude.yml?ref=${sha}`], "Claude workflow", isRecord);
     if (file.encoding !== "base64" || typeof file.content !== "string") return {};
     const workflow = Buffer.from(file.content, "base64").toString("utf8");
-    // Existing, user-maintained Claude workflows are valid prerequisites too.
-    // The ownership marker controls whether Apply may rewrite a workflow; it
-    // must not prevent Check from recognizing a working integration.
-    if (!/^\s*-?\s*uses:\s*anthropics\/claude-code-action@/m.test(workflow)
-      || !/^\s*claude_code_oauth_token:\s*\$\{\{\s*secrets\.CLAUDE_CODE_OAUTH_TOKEN\s*\}\}/m.test(workflow)) return {};
+    const document = parseYaml(workflow);
+    if (!isRecord(document)) return {};
+    const events = document.on;
+    const supportsIssueComments = Array.isArray(events)
+      ? events.includes("issue_comment")
+      : isRecord(events) && Object.hasOwn(events, "issue_comment");
+    const jobs = isRecord(document.jobs) ? Object.values(document.jobs) : [];
+    const hasClaudeAction = jobs.some((job) => isRecord(job)
+      && Array.isArray(job.steps)
+      && job.steps.some((step) => isRecord(step)
+        && typeof step.uses === "string"
+        && /^anthropics\/claude-code-action@/.test(step.uses)
+        && isRecord(step.with)
+        && /^\$\{\{\s*secrets\.CLAUDE_CODE_OAUTH_TOKEN\s*\}\}$/.test(String(step.with.claude_code_oauth_token ?? ""))));
+    // This verifies the issue-comment route and action/secret wiring. The
+    // ownership marker remains relevant only to whether Apply may rewrite it.
+    if (!supportsIssueComments || !hasClaudeAction) return {};
     // Only retrieve metadata, never a credential value. Missing permission fails closed.
     const secret = await client.apiJson([`repos/${fullName}/actions/secrets/CLAUDE_CODE_OAUTH_TOKEN`], "secret metadata", isRecord);
     if (secret.name !== "CLAUDE_CODE_OAUTH_TOKEN") return {};

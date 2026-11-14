@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { inspectHybridPrerequisite } from "../src/hybrid";
 
 const sha = "a".repeat(40);
-const workflow = `# Managed by webapp-generator quality
+const workflow = `name: Claude Code
+on:
+  issue_comment:
+    types: [created]
 jobs:
   review:
     steps:
