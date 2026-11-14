@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
+import { applyRepo } from "../src/apply";
+import { shouldAttachHybridPrerequisite } from "../src/hybrid";
 import { planRepo } from "../src/plan";
 import { withTempRepo, writeJson } from "./helpers";
 
@@ -15,6 +17,25 @@ const DRIFTED_CLAUDE_WORKFLOW = [
   "    name: claude",
   "    steps:",
   "      - uses: anthropics/claude-code-action@v1",
+  "",
+].join("\n");
+
+const USER_MAINTAINED_CLAUDE_WORKFLOW = [
+  "name: Claude Code",
+  "on:",
+  "  issue_comment:",
+  "    types: [created]",
+  "permissions:",
+  "  contents: read",
+  "  issues: write",
+  "  pull-requests: write",
+  "  actions: read",
+  "jobs:",
+  "  claude:",
+  "    steps:",
+  "      - uses: anthropics/claude-code-action@v1",
+  "        with:",
+  "          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
   "",
 ].join("\n");
 
@@ -133,6 +154,42 @@ describe("planRepo", () => {
 
       const claudeChange = report.plannedFileChanges.find((change) => change.path === ".github/workflows/claude.yml");
       expect(claudeChange?.previousContent).toBe(DRIFTED_CLAUDE_WORKFLOW);
+    });
+  });
+
+  test("preserves a valid unmarked Claude workflow without planning a rewrite", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "claude.yml"), USER_MAINTAINED_CLAUDE_WORKFLOW, "utf8");
+      await writeJson(join(repoPath, "package.json"), { scripts: { test: "bun test" } });
+
+      const report = await planRepo(repoPath, { profile: "standard", includeContent: true });
+      const claudeChange = report.plannedFileChanges.find((change) => change.path === ".github/workflows/claude.yml");
+
+      expect(claudeChange).toMatchObject({ action: "preserve", status: "skipped" });
+      expect(claudeChange?.content).toBeUndefined();
+      expect(report.checks).toContainEqual(expect.objectContaining({ id: "claude_workflow", status: "pass" }));
+    });
+  });
+
+  test("recognizes a real no-op apply report containing preserved files", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "claude.yml"), USER_MAINTAINED_CLAUDE_WORKFLOW, "utf8");
+
+      await applyRepo(repoPath, "standard", false);
+      const report = await applyRepo(repoPath, "standard", false);
+      const workflow = await Bun.file(join(repoPath, ".github", "workflows", "claude.yml")).text();
+
+      expect(report.plannedFileChanges.length).toBeGreaterThan(0);
+      expect(report.plannedFileChanges.every((change) => change.action === "preserve" && change.status === "skipped")).toBe(true);
+      expect(report.appliedFileChanges.every((change) => change.action === "preserve" && change.status === "unchanged")).toBe(true);
+      expect(shouldAttachHybridPrerequisite({ command: "apply", dryRun: false, report })).toBe(true);
+      expect(workflow).toBe(USER_MAINTAINED_CLAUDE_WORKFLOW);
     });
   });
 });
