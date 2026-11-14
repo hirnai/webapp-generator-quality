@@ -18,6 +18,25 @@ const DRIFTED_CLAUDE_WORKFLOW = [
   "",
 ].join("\n");
 
+const USER_MAINTAINED_CLAUDE_WORKFLOW = [
+  "name: Claude Code",
+  "on:",
+  "  issue_comment:",
+  "    types: [created]",
+  "permissions:",
+  "  contents: read",
+  "  issues: write",
+  "  pull-requests: write",
+  "  actions: read",
+  "jobs:",
+  "  claude:",
+  "    steps:",
+  "      - uses: anthropics/claude-code-action@v1",
+  "        with:",
+  "          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
+  "",
+].join("\n");
+
 const LEGACY_DEPENDENCY_WORKFLOW = [
   "# Managed by webapp-generator quality. Safe to regenerate.",
   "jobs:",
@@ -133,6 +152,21 @@ describe("planRepo", () => {
 
       const claudeChange = report.plannedFileChanges.find((change) => change.path === ".github/workflows/claude.yml");
       expect(claudeChange?.previousContent).toBe(DRIFTED_CLAUDE_WORKFLOW);
+    });
+  });
+
+  test("preserves a valid unmarked Claude workflow without planning a rewrite", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "claude.yml"), USER_MAINTAINED_CLAUDE_WORKFLOW, "utf8");
+      await writeJson(join(repoPath, "package.json"), { scripts: { test: "bun test" } });
+
+      const report = await planRepo(repoPath, { profile: "standard", includeContent: true });
+      const claudeChange = report.plannedFileChanges.find((change) => change.path === ".github/workflows/claude.yml");
+
+      expect(claudeChange).toMatchObject({ action: "preserve", status: "skipped" });
+      expect(claudeChange?.content).toBeUndefined();
+      expect(report.checks).toContainEqual(expect.objectContaining({ id: "claude_workflow", status: "pass" }));
     });
   });
 });
