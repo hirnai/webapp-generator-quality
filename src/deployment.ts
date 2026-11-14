@@ -40,7 +40,7 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
     };
     const variables = await fetchSettings("variables");
     const secrets = await fetchSettings("secrets");
-    const names = ["DOKKU_HOST", "DOKKU_APP", "DOKKU_USER"];
+    const names = ["DOKKU_HOST", "DOKKU_APP", "DOKKU_HOST_KEY", "DOKKU_USER"];
     const inheritedNames = names.filter(name => name !== "DOKKU_USER" || (process.env.DOKKU_USER && process.env.DOKKU_USER !== "dokku"));
     if (inheritedNames.some(name => !variables.some(setting => setting.name === name))) variables.push(...await fetchSettings("variables", true));
     if ([...inheritedNames, "DOKKU_SSH_PRIVATE_KEY"].some(name => !variables.some(setting => setting.name === name) && !secrets.some(setting => setting.name === name))) secrets.push(...await fetchSettings("secrets", true));
@@ -51,9 +51,11 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
       const expected = process.env[name];
       const opaque = !variable && secret && Boolean(expected);
       const present = Boolean(actual && (!expected || actual === expected)) || (!expected && secret);
+      const trust = name === "DOKKU_HOST_KEY";
       checks.push({ id: name.toLowerCase(), title: name, status: present ? "pass" : "warning", details: opaque
-        ? `${name} exists as a GitHub secret, but its value cannot be compared with the selected target. Store it as a variable to verify the target.`
-        : present ? `${name} is configured.` : `${name} is missing or differs from the selected deployment target.` });
+        ? `${name} exists as a GitHub secret, but its value cannot be compared with the selected target. Store it as a variable to verify the pinned host key.`
+        : present ? (trust ? `${name} pinned SSH host key is configured.` : `${name} is configured.`)
+          : (trust ? `${name} is missing or differs from the selected pinned SSH host key; deployment fails before git push.` : `${name} is missing or differs from the selected deployment target.`) });
     }
     const hasKey = secrets.some(secret => secret.name === "DOKKU_SSH_PRIVATE_KEY");
     checks.push({ id: "dokku_ssh_key", title: "Dokku SSH key", status: hasKey ? "pass" : "missing", details: hasKey ? "SSH secret is configured." : "SSH secret is missing." });

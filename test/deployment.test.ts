@@ -29,13 +29,32 @@ test("deployment setup refuses to replace a custom workflow", async () => {
 test("inspection requires both a valid workflow and GitHub deployment settings", async () => {
   await withTempRepo(async repo => {
     const github = (args: string[]) => args[0] === "repo" ? { nameWithOwner: "acme/app" }
-      : args[1]!.endsWith("/variables") ? [{ variables: ["DOKKU_HOST", "DOKKU_APP", "DOKKU_USER"].map(name => ({ name, value: process.env[name] || "configured" })) }]
+      : args[1]!.endsWith("/variables") ? [{ variables: ["DOKKU_HOST", "DOKKU_APP", "DOKKU_HOST_KEY", "DOKKU_USER"].map(name => ({ name, value: process.env[name] || "configured" })) }]
       : [{ secrets: [{ name: "DOKKU_SSH_PRIVATE_KEY" }] }];
     const missing = await deploymentReport(repo, "inspect", false, github);
     expect(missing.checks.find(check => check.id === "deploy_workflow_dokku")?.status).toBe("missing");
     await deploymentReport(repo, "apply");
     expect(await deploymentReport(repo, "inspect", false, github)).toMatchObject({ status: "configured" });
     expect(await deploymentReport(repo, "inspect", false, () => { throw new Error("Unauthorized"); })).toMatchObject({ status: "unknown" });
+  });
+});
+
+test("inspection reports a missing pinned Dokku host key as a trust prerequisite", async () => {
+  await withTempRepo(async repo => {
+    await deploymentReport(repo, "apply");
+    const github = (args: string[]) => {
+      if (args[0] === "repo") return { nameWithOwner: "acme/app" };
+      const path = args[1]!;
+      if (path.endsWith("organization-variables")) return [{ variables: [] }];
+      if (path.endsWith("organization-secrets")) return [{ secrets: [] }];
+      return path.endsWith("variables")
+        ? [{ variables: ["DOKKU_HOST", "DOKKU_APP"].map(name => ({ name, value: process.env[name] || "configured" })) }]
+        : [{ secrets: [{ name: "DOKKU_SSH_PRIVATE_KEY" }] }];
+    };
+    const report = await deploymentReport(repo, "inspect", false, github);
+
+    expect(report.status).toBe("needs-attention");
+    expect(report.checks.find(check => check.id === "dokku_host_key")?.details).toContain("pinned SSH host key");
   });
 });
 
@@ -53,7 +72,7 @@ test("inspection discovers inherited organization targets and the default Dokku 
     const github = (args: string[]) => {
       if (args[0] === "repo") return { nameWithOwner: "acme/app" };
       const path = args[1]!;
-      if (path.endsWith("organization-variables")) return [{ variables: ["DOKKU_HOST", "DOKKU_APP"].map(name => ({ name, value: process.env[name] || "inherited" })) }];
+      if (path.endsWith("organization-variables")) return [{ variables: ["DOKKU_HOST", "DOKKU_APP", "DOKKU_HOST_KEY"].map(name => ({ name, value: process.env[name] || "inherited" })) }];
       if (path.endsWith("organization-secrets")) return [{ secrets: [{ name: "DOKKU_SSH_PRIVATE_KEY" }] }];
       return path.endsWith("variables") ? [{ variables: [] }] : [{ secrets: [] }];
     };
@@ -71,7 +90,7 @@ test("secret-backed targets are discovered and explicit comparisons explain the 
       await deploymentReport(repo, "apply");
       const github = (args: string[]) => args[0] === "repo" ? { nameWithOwner: "acme/app" }
         : args[1]!.endsWith("variables") ? [{ variables: [] }]
-        : [{ secrets: ["DOKKU_HOST", "DOKKU_APP", "DOKKU_SSH_PRIVATE_KEY"].map(name => ({ name })) }];
+        : [{ secrets: ["DOKKU_HOST", "DOKKU_APP", "DOKKU_HOST_KEY", "DOKKU_SSH_PRIVATE_KEY"].map(name => ({ name })) }];
       expect(await deploymentReport(repo, "inspect", false, github)).toMatchObject({ status: "configured" });
       process.env.DOKKU_HOST = "expected.example.com";
       const report = await deploymentReport(repo, "inspect", false, github);
@@ -90,7 +109,7 @@ test("a complete repository setup does not require organization access for the d
     const github = (args: string[]) => {
       if (args[0] === "repo") return { nameWithOwner: "acme/app" };
       if (args[1]!.includes("organization-")) throw new Error("Forbidden");
-      return args[1]!.endsWith("variables") ? [{ variables: ["DOKKU_HOST", "DOKKU_APP"].map(name => ({ name, value: process.env[name] || "configured" })) }]
+      return args[1]!.endsWith("variables") ? [{ variables: ["DOKKU_HOST", "DOKKU_APP", "DOKKU_HOST_KEY"].map(name => ({ name, value: process.env[name] || "configured" })) }]
         : [{ secrets: [{ name: "DOKKU_SSH_PRIVATE_KEY" }] }];
     };
     expect(await deploymentReport(repo, "inspect", false, github)).toMatchObject({ status: "configured" });

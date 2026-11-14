@@ -128,6 +128,7 @@ jobs:
       DOKKU_HOST: \${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}
       DOKKU_APP: \${{ vars.DOKKU_APP || secrets.DOKKU_APP }}
       DOKKU_USER: \${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}
+      DOKKU_HOST_KEY: \${{ vars.DOKKU_HOST_KEY || secrets.DOKKU_HOST_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -147,23 +148,67 @@ jobs:
           fi
 
       - name: Validate deploy configuration
+        env:
+          DOKKU_SSH_PRIVATE_KEY: \${{ secrets.DOKKU_SSH_PRIVATE_KEY }}
         run: |
-          test -n "$DOKKU_HOST"
-          test -n "$DOKKU_APP"
-          test -n "\${{ secrets.DOKKU_SSH_PRIVATE_KEY }}"
+          test -n "$DOKKU_HOST" || { echo "::error::DOKKU_HOST is required." >&2; exit 1; }
+          test -n "$DOKKU_APP" || { echo "::error::DOKKU_APP is required." >&2; exit 1; }
+          test -n "$DOKKU_HOST_KEY" || { echo "::error::DOKKU_HOST_KEY is required. Configure the pinned Dokku SSH host key in deployment settings." >&2; exit 1; }
+          test -n "$DOKKU_SSH_PRIVATE_KEY" || { echo "::error::DOKKU_SSH_PRIVATE_KEY is required." >&2; exit 1; }
 
       - name: Configure SSH
+        env:
+          DOKKU_SSH_PRIVATE_KEY: \${{ secrets.DOKKU_SSH_PRIVATE_KEY }}
         run: |
           mkdir -p ~/.ssh
-          printf '%s\\n' "\${{ secrets.DOKKU_SSH_PRIVATE_KEY }}" > ~/.ssh/dokku
+          umask 077
+          printf '%s\\n' "$DOKKU_SSH_PRIVATE_KEY" > ~/.ssh/dokku
           chmod 600 ~/.ssh/dokku
-          ssh-keyscan -H "$DOKKU_HOST" >> ~/.ssh/known_hosts
+
+      - name: Verify Dokku host key
+        run: |
+          host="$DOKKU_HOST"
+          expected="$DOKKU_HOST_KEY"
+          test -n "$host" || { echo "::error::DOKKU_HOST is required to verify the Dokku host key." >&2; exit 1; }
+          test -n "$expected" || { echo "::error::DOKKU_HOST_KEY is required. Configure the pinned Dokku SSH host key in deployment settings." >&2; exit 1; }
+          key_material() {
+            awk '
+              NF >= 2 && $1 !~ /^#/ {
+                if ($1 ~ /^(ssh-|ecdsa-|sk-)/) {
+                  print $1 " " $2
+                } else if (NF >= 3) {
+                  print $2 " " $3
+                }
+              }
+            ' | sort -u
+          }
+          expected_keys="$(printf '%s\\n' "$expected" | key_material)"
+          test -n "$expected_keys" || { echo "::error::DOKKU_HOST_KEY does not contain a valid SSH host key. Use the output of ssh-keyscan for the Dokku host." >&2; exit 1; }
+          scanned="$(ssh-keyscan -T 10 -H "$host" 2>/dev/null || true)"
+          scanned_keys="$(printf '%s\\n' "$scanned" | key_material)"
+          test -n "$scanned_keys" || { echo "::error::Could not retrieve an SSH host key for $host. Refusing to deploy." >&2; exit 1; }
+          matched=0
+          while IFS= read -r key; do
+            test -n "$key" || continue
+            if grep -Fqx -- "$key" <<< "$scanned_keys"; then
+              matched=1
+              break
+            fi
+          done <<< "$expected_keys"
+          test "$matched" -eq 1 || { echo "::error::The SSH host key for $host does not match the pinned DOKKU_HOST_KEY. Refusing to deploy." >&2; exit 1; }
+          mkdir -p ~/.ssh
+          umask 077
+          : > ~/.ssh/known_hosts
+          while IFS= read -r key; do
+            test -n "$key" || continue
+            printf '%s %s\\n' "$host" "$key" >> ~/.ssh/known_hosts
+          done <<< "$expected_keys"
 
       - name: Deploy to Dokku
         run: |
           git remote add dokku "$DOKKU_USER@$DOKKU_HOST:$DOKKU_APP"
           # GitHub main is the source of truth; Dokku app git history is deployment state.
-          GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes" git push --force dokku HEAD:master
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts" git push --force dokku HEAD:master
 `);
 }
 

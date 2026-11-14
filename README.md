@@ -42,7 +42,7 @@ bun run src/cli.ts deployment plan <repo> --json
 bun run src/cli.ts deployment apply <repo> [--dry-run]
 ```
 
-These commands manage only `.github/workflows/deploy.yml`. Inspection also reads GitHub repository and inherited organization variables and SSH secret metadata using `gh`. Set `DOKKU_HOST`, `DOKKU_APP`, and `DOKKU_USER` in the environment to check the selected target values. `DOKKU_USER` defaults to `dokku`. Secret-backed target values are discoverable, but cannot be compared with explicitly selected values; inspection reports this limitation. Environment-scoped settings are not inspected because the managed workflow does not select an environment. Applying the workflow preserves quality files and repository policy; the Software Architect deployment job installs GitHub deployment variables and the SSH secret separately. After merging a setup PR, run a deployment check to verify the default branch. Ready describes setup, not a successful live deployment.
+These commands manage only `.github/workflows/deploy.yml`. Inspection also reads GitHub repository and inherited organization variables and SSH secret metadata using `gh`. Set `DOKKU_HOST`, `DOKKU_APP`, `DOKKU_HOST_KEY`, and `DOKKU_USER` in the environment to check the selected target values. `DOKKU_USER` defaults to `dokku`. Secret-backed target values are discoverable, but cannot be compared with explicitly selected values; inspection reports this limitation. Environment-scoped settings are not inspected because the managed workflow does not select an environment. Applying the workflow preserves quality files and repository policy; the Software Architect deployment job installs GitHub deployment variables and the SSH secret separately. After merging a setup PR, run a deployment check to verify the default branch. Ready describes setup, not a successful live deployment.
 
 Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku on every push to the repository default branch, independently of Code Quality results. Pull requests do not deploy.
 The workflow force-updates the Dokku app ref, treating GitHub as the source of truth and Dokku git history as deployment state.
@@ -53,8 +53,17 @@ The generated workflow expects repository configuration:
 
 - `DOKKU_HOST`: repository variable or secret
 - `DOKKU_APP`: repository variable or secret
+- `DOKKU_HOST_KEY`: repository variable or secret with the pinned Dokku SSH host key
 - `DOKKU_SSH_PRIVATE_KEY`: repository secret
 - `DOKKU_USER`: optional repository variable or secret, defaults to `dokku`
+
+Pin `DOKKU_HOST_KEY` independently of deployment, for example from a trusted network:
+
+```sh
+ssh-keyscan -H dokku.example.com
+```
+
+Store the returned known_hosts line as `DOKKU_HOST_KEY`. Before deploying, the workflow scans the host, compares the scanned key with the pinned value, and writes only the pinned key to `known_hosts`. A missing, unreachable, or mismatched host key fails before any SSH deploy command or `git push`; the unauthenticated scan result is never trusted on its own. Workflow secrets and trust values are passed through environment variables rather than interpolated into shell source.
 
 Use `github inspect` or `github plan` with `--deploy dokku` to verify these repository settings. `github apply --deploy dokku` installs missing values only when matching environment variables are present. Non-secret values are stored as repository variables; `DOKKU_SSH_PRIVATE_KEY` is sent to GitHub as a repository secret through stdin and is never included in reports or command arguments.
 
