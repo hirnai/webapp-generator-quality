@@ -507,7 +507,9 @@ function hasDefaultBranchPushTrigger(content: string, defaultBranch: string): bo
   if (!isMap(triggers)) return false;
   const push = triggers.get("push", true);
   if (!isMap(push)) return false;
-  const branches = push.get("branches", true);
+  // YAMLMap.get's keepScalar overload omits collection nodes from its type,
+  // although a YAML sequence is valid here at runtime.
+  const branches = push.get("branches", true) as Node | undefined;
   return isScalar(branches)
     ? branches.value === defaultBranch
     : isSeq(branches) && branches.items.length === 1

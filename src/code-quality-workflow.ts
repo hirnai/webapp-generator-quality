@@ -30,13 +30,13 @@ const safeJob = (job: QualityJob | undefined) => {
 /** Keep known job IDs; otherwise choose only one unambiguous safe project job. */
 export function selectQualityJob(jobs: Record<string, QualityJob> | undefined): { id: string; job: QualityJob } | null {
   if (!jobs) return null;
-  const preferred = jobs.check ? "check" : jobs.ci ? "ci" : jobs.checks ? "checks" : jobs["node-build"] ? "node-build" : null;
-  if (preferred && !safeJob(jobs[preferred])) return null;
   // Keep a valid guard in its existing safe job; changing preferred job IDs must
   // not create perpetual drift or duplicate guards in otherwise compliant CI.
   const guarded = Object.entries(jobs).find(([id, job]) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && safeJob(job)
     && job.steps?.some(step => typeof step.run === "string" && step.run.includes("QUALITY_FILE_LINES")));
   if (guarded) return { id: guarded[0], job: guarded[1] };
+  const preferred = jobs.check ? "check" : jobs.ci ? "ci" : jobs.checks ? "checks" : jobs["node-build"] ? "node-build" : null;
+  if (preferred && !safeJob(jobs[preferred])) return null;
   const candidates = preferred ? [[preferred, jobs[preferred]] as const] : Object.entries(jobs);
   const eligible = candidates.filter(([id, job]) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && safeJob(job));
   return eligible.length === 1 ? { id: eligible[0]![0], job: eligible[0]![1]! } : null;
