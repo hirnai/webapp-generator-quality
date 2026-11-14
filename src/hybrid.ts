@@ -3,9 +3,10 @@ import { parse as parseYaml } from "yaml";
 import { GitHubClient, isRecord } from "./github-client";
 
 type Runner = (args: string[], cwd: string) => Promise<string>;
+type QualityCommand = "inspect" | "plan" | "apply";
 
 export const shouldAttachHybridPrerequisite = (input: {
-  command: string
+  command: QualityCommand
   dryRun: boolean
   report: unknown
 }) => {

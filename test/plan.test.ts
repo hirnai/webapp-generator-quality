@@ -178,14 +178,18 @@ describe("planRepo", () => {
         packageManager: "bun@1.3.6",
         scripts: { test: "bun test" },
       });
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "claude.yml"), USER_MAINTAINED_CLAUDE_WORKFLOW, "utf8");
 
       await applyRepo(repoPath, "standard", false);
       const report = await applyRepo(repoPath, "standard", false);
+      const workflow = await Bun.file(join(repoPath, ".github", "workflows", "claude.yml")).text();
 
       expect(report.plannedFileChanges.length).toBeGreaterThan(0);
       expect(report.plannedFileChanges.every((change) => change.action === "preserve" && change.status === "skipped")).toBe(true);
       expect(report.appliedFileChanges.every((change) => change.action === "preserve" && change.status === "unchanged")).toBe(true);
       expect(shouldAttachHybridPrerequisite({ command: "apply", dryRun: false, report })).toBe(true);
+      expect(workflow).toBe(USER_MAINTAINED_CLAUDE_WORKFLOW);
     });
   });
 });
