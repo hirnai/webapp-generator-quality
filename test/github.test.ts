@@ -437,17 +437,31 @@ describe("github policy", () => {
   test("inspects Dokku variables and secrets without reading secret values", async () => {
     const { runner } = fakeRunner({
       variables: [{ name: "DOKKU_HOST", value: "example.test" }],
-      secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN" }, { name: "DOKKU_APP" }, { name: "DOKKU_SSH_PRIVATE_KEY" }],
+      secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN" }, { name: "DOKKU_APP" }, { name: "DOKKU_HOST_KEY" }, { name: "DOKKU_SSH_PRIVATE_KEY" }],
     });
 
     const report = await inspectGitHubPolicy("owner/repo", { profile: "standard", deployTarget: "dokku", runner });
 
     expect(report.checks.find((check) => check.id === "dokku_host")?.status).toBe("pass");
     expect(report.checks.find((check) => check.id === "dokku_app")?.status).toBe("pass");
+    expect(report.checks.find((check) => check.id === "dokku_host_key")?.status).toBe("pass");
     expect(report.checks.find((check) => check.id === "dokku_ssh_private_key")?.status).toBe("pass");
     expect(report.checks.find((check) => check.id === "dokku_user")).toEqual(
       expect.objectContaining({ status: "pass", actual: expect.objectContaining({ exists: false }) }),
     );
+  });
+
+  test("reports a missing pinned Dokku host key as a trust prerequisite", async () => {
+    const { runner } = fakeRunner({
+      variables: [{ name: "DOKKU_HOST", value: "example.test" }, { name: "DOKKU_APP", value: "demo" }],
+      secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN" }, { name: "DOKKU_SSH_PRIVATE_KEY" }],
+    });
+
+    const report = await inspectGitHubPolicy("owner/repo", { profile: "standard", deployTarget: "dokku", runner });
+    const hostKey = report.checks.find((check) => check.id === "dokku_host_key");
+
+    expect(hostKey).toEqual(expect.objectContaining({ status: "missing", fixAvailable: true }));
+    expect(hostKey?.details).toContain("pinned Dokku SSH host key");
   });
 
   test("plans missing Dokku settings as manual when environment values are absent", async () => {
@@ -456,24 +470,30 @@ describe("github policy", () => {
 
     expect(report.plannedActions).toContainEqual(expect.objectContaining({ id: "dokku_host", status: "skipped" }));
     expect(report.plannedActions).toContainEqual(expect.objectContaining({ id: "dokku_app", status: "skipped" }));
+    expect(report.plannedActions).toContainEqual(expect.objectContaining({ id: "dokku_host_key", status: "skipped" }));
     expect(report.plannedActions).toContainEqual(expect.objectContaining({ id: "dokku_ssh_private_key", status: "skipped" }));
   });
 
   test("applies provided Dokku values without exposing the private key", async () => {
     const { runner, calls } = fakeRunner({ secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN" }], variables: [] });
     const privateKey = "private-key-material";
+    const hostKey = "dokku.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestDeploymentHostKey";
     const report = await applyGitHubPolicy("owner/repo", {
       profile: "standard", deployTarget: "dokku", runner,
-      env: { DOKKU_HOST: "dokku.example", DOKKU_APP: "demo", DOKKU_SSH_PRIVATE_KEY: privateKey },
+      env: { DOKKU_HOST: "dokku.example", DOKKU_APP: "demo", DOKKU_HOST_KEY: hostKey, DOKKU_SSH_PRIVATE_KEY: privateKey },
     });
 
     expect(JSON.stringify(report)).not.toContain(privateKey);
     expect(calls).toContainEqual(expect.objectContaining({
       args: ["secret", "set", "DOKKU_SSH_PRIVATE_KEY", "--repo", "owner/repo"], stdin: privateKey,
     }));
+    expect(calls).toContainEqual(expect.objectContaining({
+      args: ["variable", "set", "DOKKU_HOST_KEY", "--repo", "owner/repo", "--body", hostKey],
+    }));
     expect(report.appliedActions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "dokku_host", status: "applied" }),
       expect.objectContaining({ id: "dokku_app", status: "applied" }),
+      expect.objectContaining({ id: "dokku_host_key", status: "applied" }),
       expect.objectContaining({ id: "dokku_ssh_private_key", status: "applied" }),
     ]));
   });

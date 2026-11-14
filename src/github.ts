@@ -386,7 +386,7 @@ function buildReport(
 function dokkuChecks(variableInspection: Inspection<Set<string>>, secretNames: Set<string>): GitHubPolicyCheck[] {
   const variableNames = variableInspection.status === "success" ? variableInspection.value : new Set<string>();
   const available = (name: string) => variableNames.has(name) || secretNames.has(name);
-  const required = (name: "DOKKU_HOST" | "DOKKU_APP"): GitHubPolicyCheck => ({
+  const required = (name: "DOKKU_HOST" | "DOKKU_APP" | "DOKKU_HOST_KEY"): GitHubPolicyCheck => ({
     id: name.toLowerCase(),
     title: `${name} deployment setting`,
     status: available(name) ? "pass" : variableInspection.status === "unknown" ? "blocked" : "missing",
@@ -395,7 +395,9 @@ function dokkuChecks(variableInspection: Inspection<Set<string>>, secretNames: S
       ? `${name} exists as a repository variable or secret.`
       : variableInspection.status === "unknown"
         ? `${name} could not be verified because repository variable inspection failed: ${variableInspection.error}`
-        : `${name} is missing; add it as a repository variable or secret.`,
+        : name === "DOKKU_HOST_KEY"
+          ? `${name} is missing; add the pinned Dokku SSH host key as a repository variable or secret so deployments fail closed on a mismatch.`
+          : `${name} is missing; add it as a repository variable or secret.`,
     desired: { variableOrSecretExists: true },
     actual: { exists: available(name) ? true : variableInspection.status === "success" ? false : "unknown", variableInspection: inspectionEvidence(variableInspection) },
     fixAvailable: variableInspection.status === "success" && !available(name),
@@ -404,6 +406,7 @@ function dokkuChecks(variableInspection: Inspection<Set<string>>, secretNames: S
   return [
     required("DOKKU_HOST"),
     required("DOKKU_APP"),
+    required("DOKKU_HOST_KEY"),
     {
       id: "dokku_ssh_private_key",
       title: "DOKKU_SSH_PRIVATE_KEY deployment secret",

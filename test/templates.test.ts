@@ -200,9 +200,15 @@ describe("templates", () => {
     expect(workflow).toContain("fetch-depth: 0");
     expect(workflow).toContain("DOKKU_HOST: ${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}");
     expect(workflow).toContain("DOKKU_APP: ${{ vars.DOKKU_APP || secrets.DOKKU_APP }}");
+    expect(workflow).toContain("DOKKU_HOST_KEY: ${{ vars.DOKKU_HOST_KEY || secrets.DOKKU_HOST_KEY }}");
     expect(workflow).toContain("DOKKU_USER: ${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}");
     expect(workflow).toContain("secrets.DOKKU_SSH_PRIVATE_KEY");
-    expect(workflow).toContain("printf '%s\\n' \"${{ secrets.DOKKU_SSH_PRIVATE_KEY }}\" > ~/.ssh/dokku");
+    expect(workflow).toContain("printf '%s\\n' \"$DOKKU_SSH_PRIVATE_KEY\" > ~/.ssh/dokku");
+    expect(workflow).not.toContain("printf '%s\\n' \"${{ secrets.DOKKU_SSH_PRIVATE_KEY }}\"");
+    expect(workflow).not.toContain("ssh-keyscan -H \"$DOKKU_HOST\" >> ~/.ssh/known_hosts");
+    expect(workflow).toContain("Verify Dokku host key");
+    expect(workflow).toContain("does not match the pinned DOKKU_HOST_KEY");
+    expect(workflow).toContain("StrictHostKeyChecking=yes");
     expect(workflow).toContain("git push --force dokku HEAD:master");
   });
 

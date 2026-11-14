@@ -282,7 +282,7 @@ async function checksForFiles(
       id: "deploy_config_dokku",
       title: "Dokku deployment configuration",
       status: "manual",
-      details: "Configure DOKKU_HOST and DOKKU_APP as repository variables or secrets, DOKKU_SSH_PRIVATE_KEY as a repository secret, and optionally DOKKU_USER.",
+      details: "Configure DOKKU_HOST and DOKKU_APP as repository variables or secrets, DOKKU_HOST_KEY as a repository variable or secret with the pinned SSH host key, DOKKU_SSH_PRIVATE_KEY as a repository secret, and optionally DOKKU_USER.",
     });
   } else {
     checks.push({
@@ -428,7 +428,7 @@ async function planFileChanges(
     if (deploy && isManagedWorkflow(deploy) && dokkuDeployWorkflowDrift(deploy, detected)) {
       changes.push({
         path: deployPath, action: "update", status: "planned",
-        details: "Migrate the managed Dokku workflow to deploy directly on default-branch pushes.",
+        details: "Update the managed Dokku workflow to the current default-branch and pinned-host-key deployment shape.",
         content: renderDokkuDeployWorkflow(detected),
         previousContent: deploy,
       });
@@ -491,7 +491,17 @@ function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack, stri
   if (!/DOKKU_HOST:/m.test(content)) issues.push("`DOKKU_HOST` configuration");
   if (!/DOKKU_APP:/m.test(content)) issues.push("`DOKKU_APP` configuration");
   if (!/DOKKU_USER:/m.test(content)) issues.push("optional `DOKKU_USER` default");
+  if (!/DOKKU_HOST_KEY:/m.test(content)) issues.push("`DOKKU_HOST_KEY` trust configuration");
   if (!/secrets\.DOKKU_SSH_PRIVATE_KEY/m.test(content)) issues.push("`DOKKU_SSH_PRIVATE_KEY` secret usage");
+  if (!/printf '%s\\n' "\$DOKKU_SSH_PRIVATE_KEY"/m.test(content)) issues.push("environment-only SSH key handling");
+  if (!/Verify Dokku host key/m.test(content)
+    || !/does not match the pinned DOKKU_HOST_KEY/m.test(content)) {
+    issues.push("pinned Dokku host key verification");
+  }
+  if (!/StrictHostKeyChecking=yes/m.test(content)) issues.push("strict SSH host key checking");
+  if (/ssh-keyscan -H "\$DOKKU_HOST" >> ~\/\.ssh\/known_hosts/m.test(content)) {
+    issues.push("removal of unauthenticated ssh-keyscan trust");
+  }
   if (!/git push --force dokku HEAD:master/m.test(content)) issues.push("Dokku deploy push");
 
   return issues.length
@@ -657,6 +667,11 @@ function manualActionsForDeployTarget(deployTarget: DeployTarget | undefined): M
       id: "dokku_app",
       title: "Configure DOKKU_APP",
       details: "Set repository variable or secret DOKKU_APP to the Dokku app name.",
+    },
+    {
+      id: "dokku_host_key",
+      title: "Configure DOKKU_HOST_KEY",
+      details: "Set repository variable or secret DOKKU_HOST_KEY to the pinned Dokku SSH host key from ssh-keyscan. The workflow verifies the scanned key against this value and refuses to deploy when it is missing or does not match.",
     },
     {
       id: "dokku_ssh_private_key",

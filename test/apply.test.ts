@@ -173,7 +173,7 @@ describe("applyRepo", () => {
         }),
       );
       expect(report.manualActionsNeeded.map((action) => action.id)).toEqual(
-        expect.arrayContaining(["dokku_host", "dokku_app", "dokku_ssh_private_key", "dokku_user"]),
+        expect.arrayContaining(["dokku_host", "dokku_app", "dokku_host_key", "dokku_ssh_private_key", "dokku_user"]),
       );
       expect(report.appliedFileChanges).toContainEqual(
         expect.objectContaining({
@@ -188,6 +188,7 @@ describe("applyRepo", () => {
       expect(deploy).toContain("fetch-depth: 0");
       expect(deploy).toContain("DOKKU_HOST");
       expect(deploy).toContain("DOKKU_APP");
+      expect(deploy).toContain("DOKKU_HOST_KEY");
       expect(deploy).toContain("DOKKU_SSH_PRIVATE_KEY");
       expect(deploy).toContain("git push --force dokku HEAD:master");
     });
@@ -251,6 +252,68 @@ describe("applyRepo", () => {
         }),
       );
       expect(deploy).toContain("fetch-depth: 0");
+    });
+  });
+
+  test("updates a managed Dokku workflow that trusts an unauthenticated ssh-keyscan result", async () => {
+    await withTempRepo(async (repoPath) => {
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "deploy.yml"), [
+        "# Managed by webapp-generator quality. Safe to regenerate.",
+        "name: Deploy",
+        "on:",
+        "  push:",
+        "    branches:",
+        "      - main",
+        "permissions:",
+        "  contents: read",
+        "jobs:",
+        "  deploy:",
+        "    name: Deploy to Dokku",
+        "    runs-on: ubuntu-latest",
+        "    env:",
+        "      DOKKU_HOST: ${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}",
+        "      DOKKU_APP: ${{ vars.DOKKU_APP || secrets.DOKKU_APP }}",
+        "      DOKKU_USER: ${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}",
+        "    steps:",
+        "      - name: Checkout",
+        "        uses: actions/checkout@v7",
+        "        with:",
+        "          fetch-depth: 0",
+        "      - name: Verify candidate commit is still the current default-branch head",
+        "        if: github.event_name == 'push'",
+        "        run: |",
+        "          branch='main'",
+        "          candidate_sha=\"${{ github.sha }}\"",
+        "          current_sha=\"$(git ls-remote origin \"refs/heads/$branch\" | cut -f1)\"",
+        "          if [ \"$candidate_sha\" != \"$current_sha\" ]; then",
+        "            exit 1",
+        "          fi",
+        "      - name: Configure SSH",
+        "        run: |",
+        "          printf '%s\\n' \"${{ secrets.DOKKU_SSH_PRIVATE_KEY }}\" > ~/.ssh/dokku",
+        "          ssh-keyscan -H \"$DOKKU_HOST\" >> ~/.ssh/known_hosts",
+        "      - name: Deploy to Dokku",
+        "        run: git push --force dokku HEAD:master",
+        "",
+      ].join("\n"), "utf8");
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(join(repoPath, ".github", "workflows", "deploy.yml"), "utf8");
+
+      expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+        path: ".github/workflows/deploy.yml",
+        action: "update",
+        status: "applied",
+      }));
+      expect(deploy).toContain("DOKKU_HOST_KEY");
+      expect(deploy).toContain("Verify Dokku host key");
+      expect(deploy).not.toContain("ssh-keyscan -H \"$DOKKU_HOST\" >> ~/.ssh/known_hosts");
     });
   });
 
