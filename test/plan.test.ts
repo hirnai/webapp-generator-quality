@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
+import { applyRepo } from "../src/apply";
+import { shouldAttachHybridPrerequisite } from "../src/hybrid";
 import { planRepo } from "../src/plan";
 import { withTempRepo, writeJson } from "./helpers";
 
@@ -167,6 +169,23 @@ describe("planRepo", () => {
       expect(claudeChange).toMatchObject({ action: "preserve", status: "skipped" });
       expect(claudeChange?.content).toBeUndefined();
       expect(report.checks).toContainEqual(expect.objectContaining({ id: "claude_workflow", status: "pass" }));
+    });
+  });
+
+  test("recognizes a real no-op apply report containing preserved files", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+
+      await applyRepo(repoPath, "standard", false);
+      const report = await applyRepo(repoPath, "standard", false);
+
+      expect(report.plannedFileChanges.length).toBeGreaterThan(0);
+      expect(report.plannedFileChanges.every((change) => change.action === "preserve" && change.status === "skipped")).toBe(true);
+      expect(report.appliedFileChanges.every((change) => change.action === "preserve" && change.status === "unchanged")).toBe(true);
+      expect(shouldAttachHybridPrerequisite({ command: "apply", dryRun: false, report })).toBe(true);
     });
   });
 });

@@ -25,7 +25,18 @@ describe("hybrid prerequisite inspection", () => {
   test.each([
     ["inspect", { command: "inspect", dryRun: false, report: {} }, true],
     ["no-op apply", { command: "apply", dryRun: false, report: { plannedFileChanges: [], appliedFileChanges: [] } }, true],
-    ["apply with changes", { command: "apply", dryRun: false, report: { plannedFileChanges: [{}], appliedFileChanges: [{}] } }, false],
+    ["apply with preserved files", { command: "apply", dryRun: false, report: {
+      plannedFileChanges: [{ action: "preserve", status: "skipped" }],
+      appliedFileChanges: [{ action: "preserve", status: "unchanged" }],
+    } }, true],
+    ["apply with changes", { command: "apply", dryRun: false, report: {
+      plannedFileChanges: [{ action: "create", status: "planned" }],
+      appliedFileChanges: [{ action: "create", status: "applied" }],
+    } }, false],
+    ["apply with manual actions", { command: "apply", dryRun: false, report: {
+      plannedFileChanges: [{ action: "manual", status: "skipped" }],
+      appliedFileChanges: [{ action: "manual", status: "skipped" }],
+    } }, false],
     ["dry-run apply", { command: "apply", dryRun: true, report: { plannedFileChanges: [], appliedFileChanges: [] } }, false],
     ["plan", { command: "plan", dryRun: false, report: { plannedFileChanges: [], appliedFileChanges: [] } }, false],
   ])("attaches prerequisite evidence only for %s", (_label, input, expected) => {

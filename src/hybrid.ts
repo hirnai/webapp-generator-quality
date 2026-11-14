@@ -11,10 +11,16 @@ export const shouldAttachHybridPrerequisite = (input: {
 }) => {
   if (input.command === "inspect") return true;
   if (input.command !== "apply" || input.dryRun || !isRecord(input.report)) return false;
-  return Array.isArray(input.report.plannedFileChanges)
-    && input.report.plannedFileChanges.length === 0
-    && Array.isArray(input.report.appliedFileChanges)
-    && input.report.appliedFileChanges.length === 0;
+  const planned = input.report.plannedFileChanges;
+  const applied = input.report.appliedFileChanges;
+  if (!Array.isArray(planned) || !Array.isArray(applied)) return false;
+  // applyRepo includes preserve/unchanged rows even when it writes no files.
+  // Only those rows count as a no-op; manual, skipped, failed, and unattempted
+  // actions must not produce setup evidence.
+  return planned.every((change) => isRecord(change)
+      && change.action === "preserve" && change.status === "skipped")
+    && applied.every((change) => isRecord(change)
+      && change.action === "preserve" && change.status === "unchanged");
 };
 
 /** Optional remote evidence; local quality checks remain usable without GitHub access. */
