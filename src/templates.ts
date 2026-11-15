@@ -432,7 +432,11 @@ function setupSteps(detected: DetectedStack): string {
   const { packageManager } = detected;
   if (packageManager === "bun") {
     const version = detected.packageManagerVersion ?? "latest";
-    return `      - name: Setup Bun
+    return `      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Setup Bun
         run: |
           npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@${version}
           echo "$RUNNER_TEMP/bun/node_modules/.bin" >> "$GITHUB_PATH"
