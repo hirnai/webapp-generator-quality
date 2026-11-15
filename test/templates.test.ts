@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { renderCiWorkflow, renderClaudeWorkflow, renderDependabot, renderDependencyReviewWorkflow, renderDokkuDeployWorkflow } from "../src/templates";
+import { renderCiWorkflow, renderClaudeWorkflow, renderDependabot, renderDependencyReviewWorkflow, renderDokkuDeployWorkflow, renderRunnerSelectionWorkflow } from "../src/templates";
 import type { DetectedStack } from "../src/types";
 
 const baseDetected: DetectedStack = {
@@ -19,7 +19,11 @@ describe("templates", () => {
     const ci = renderCiWorkflow(baseDetected);
 
     expect(ci).toContain("uses: actions/checkout@v7");
-    expect(ci).toContain("uses: oven-sh/setup-bun@v2");
+    expect(ci).toContain("uses: ./.github/workflows/runner-selection.yml");
+    expect(ci).toContain("name: select-ci-runner");
+    expect(ci).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
+    expect(ci).toContain("vars.QUALITY_RUNNER_SELECTOR || '[\"self-hosted\"]'");
+    expect(ci).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@latest');
     expect(ci).toContain("run: bun install --frozen-lockfile");
     expect(ci).toContain("run: bun run lint");
     expect(ci).toContain("run: bun run typecheck");
@@ -93,18 +97,20 @@ describe("templates", () => {
     const workflow = renderDependencyReviewWorkflow(baseDetected);
 
     expect(workflow).toContain("name: dependency-review");
+    expect(workflow).toContain("uses: ./.github/workflows/runner-selection.yml");
+    expect(workflow).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
     expect(workflow).toContain("push:");
     expect(workflow).toContain("      - 'main'");
     expect(workflow).toContain("schedule:");
     expect(workflow).toContain("uses: actions/checkout@v7");
-    expect(workflow).toContain("uses: oven-sh/setup-bun@v2");
+    expect(workflow).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@latest');
     expect(workflow).toContain("run: bun audit --audit-level=moderate");
     expect(workflow).not.toContain("dependency-review-action");
   });
 
   test("pins a supported Bun version for dependency auditing", () => {
     const workflow = renderDependencyReviewWorkflow({ ...baseDetected, packageManagerVersion: "1.3.6" });
-    expect(workflow).toContain("bun-version: 1.3.6");
+    expect(workflow).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@1.3.6');
   });
 
   test("rejects Bun versions without audit severity filtering", () => {
@@ -185,6 +191,21 @@ describe("templates", () => {
     expect(workflow).toContain("uses: anthropics/claude-code-action@v1");
     expect(workflow).toContain("secrets.CLAUDE_CODE_OAUTH_TOKEN");
     expect(workflow).toContain("actions: read");
+    expect(workflow).toContain("uses: ./.github/workflows/runner-selection.yml");
+    expect(workflow).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
+    expect(workflow).toContain("if: always() && contains(github.event.comment.body, '@claude')");
+  });
+
+  test("renders reusable runner selection with a hosted default and optional org runner fallback", () => {
+    const workflow = renderRunnerSelectionWorkflow();
+
+    expect(workflow).toContain("on:\n  workflow_call:");
+    expect(workflow).toContain("default: '[\"ubuntu-latest\"]'");
+    expect(workflow).toContain("fromJSON(inputs.selector_runs_on)");
+    expect(workflow).toContain("secrets.ORG_RUNNERS_READ_TOKEN");
+    expect(workflow).toContain("Self-hosted");
+    expect(workflow).toContain("runs_on=[\"self-hosted\",\"Linux\",\"X64\"]");
+    expect(workflow).toContain("runs_on=[\"ubuntu-latest\"]");
   });
 
   test("renders Dokku CD workflow on default-branch pushes without waiting for CI", () => {

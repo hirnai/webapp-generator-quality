@@ -49,6 +49,22 @@ const LEGACY_DEPENDENCY_WORKFLOW = [
 ].join("\n");
 
 describe("planRepo", () => {
+  test("plans the reusable runner selector alongside minimal CI", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.3.6", scripts: { test: "bun test" } });
+
+      const report = await planRepo(repoPath, { profile: "minimal", includeContent: true });
+      const runnerChange = report.plannedFileChanges.find(
+        (change) => change.path === ".github/workflows/runner-selection.yml",
+      );
+
+      expect(runnerChange).toMatchObject({ action: "create", status: "planned" });
+      expect(runnerChange?.content).toContain("name: Reusable runner selection");
+      expect(report.plannedFileChanges.find((change) => change.path === ".github/workflows/ci.yml")?.content)
+        .toContain("uses: ./.github/workflows/runner-selection.yml");
+    });
+  });
+
   test("skips dependency audit generation when no package manifest is detected", async () => {
     await withTempRepo(async (repoPath) => {
       const report = await planRepo(repoPath, { profile: "standard", includeContent: true });

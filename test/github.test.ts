@@ -49,19 +49,20 @@ describe("github policy", () => {
     }
   });
 
-  test("required checks match the generated CI and file-line jobs", async () => {
+  test("requires both generated CI and runner-selection jobs", async () => {
     const { runner, calls } = fakeRunner();
     await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
     const put = calls.find((call) => call.args.includes("PUT"));
     const contexts = JSON.parse(put!.stdin!).required_status_checks.contexts;
     const ci = Bun.YAML.parse(renderCiWorkflow(await detectRepo(import.meta.dir))) as { jobs: Record<string, unknown> };
-    expect(contexts).toEqual(Object.keys(ci.jobs));
+    expect(Object.keys(ci.jobs)).toEqual(["select_runner", "check"]);
+    expect(contexts).toEqual(["check", "select-ci-runner / select-runner"]);
   });
 
   test("migrates file-lines on otherwise compliant protection without replacing stronger settings", async () => {
     const { runner, calls } = fakeRunner({ branchProtection: json({
       required_pull_request_reviews: { required_approving_review_count: 2 },
-      required_status_checks: { contexts: ["check", "security-scan", "file-lines"] },
+      required_status_checks: { contexts: ["check", "select-ci-runner / select-runner", "security-scan", "file-lines"] },
       enforce_admins: { enabled: true },
       required_conversation_resolution: { enabled: true },
       allow_force_pushes: { enabled: false },
@@ -80,7 +81,7 @@ describe("github policy", () => {
   test("does not add check again when it is already an app-bound required check", async () => {
     const { runner, calls } = fakeRunner({ branchProtection: json({
       required_pull_request_reviews: { required_approving_review_count: 1 },
-      required_status_checks: { contexts: [], checks: [{ context: "check", app_id: 123 }] },
+      required_status_checks: { contexts: ["select-ci-runner / select-runner"], checks: [{ context: "check", app_id: 123 }] },
       required_conversation_resolution: { enabled: true },
       allow_force_pushes: { enabled: false },
       allow_deletions: { enabled: false },
@@ -132,9 +133,9 @@ describe("github policy", () => {
     const check = planned.checks.find((policyCheck) => policyCheck.id === "branch_protection");
 
     expect(check?.status).toBe("partial");
-    expect(check?.changes).toEqual(["add conversation resolution"]);
+    expect(check?.changes).toEqual(["add required status checks", "add conversation resolution"]);
     expect(check?.proposed).toEqual({
-      required_status_checks: { strict: false, contexts: ["check", "security-scan"] },
+      required_status_checks: { strict: false, contexts: ["check", "security-scan", "select-ci-runner / select-runner"] },
       enforce_admins: true,
       required_pull_request_reviews: { required_approving_review_count: 2, dismiss_stale_reviews: true },
       restrictions: { users: [], apps: [] },
@@ -172,7 +173,7 @@ describe("github policy", () => {
     const report = await applyGitHubPolicy("owner/repo", { profile: "standard", runner });
     const payload = JSON.parse(calls.find((call) => call.args.includes("PUT"))!.stdin!);
 
-    expect(payload.required_status_checks.contexts).toEqual(["security-scan", "check"]);
+    expect(payload.required_status_checks.contexts).toEqual(["security-scan", "check", "select-ci-runner / select-runner"]);
     expect(payload.required_status_checks.strict).toBe(false);
     expect(payload.enforce_admins).toBe(true);
     expect(payload.restrictions).toEqual({ users: ["benmarten"] });
@@ -202,8 +203,12 @@ describe("github policy", () => {
     expect(check?.proposed).toEqual({
       required_status_checks: {
         strict: false,
-        contexts: ["check"],
-        checks: [{ context: "security-scan", app_id: 123 }, { context: "check", app_id: null }],
+        contexts: ["check", "select-ci-runner / select-runner"],
+        checks: [
+          { context: "security-scan", app_id: 123 },
+          { context: "check", app_id: null },
+          { context: "select-ci-runner / select-runner", app_id: null },
+        ],
       },
       enforce_admins: true,
       required_pull_request_reviews: { required_approving_review_count: 3 },
@@ -224,6 +229,7 @@ describe("github policy", () => {
     expect(payload.required_status_checks.checks).toEqual([
       { context: "security-scan", app_id: 123 },
       { context: "check", app_id: null },
+      { context: "select-ci-runner / select-runner", app_id: null },
     ]);
     expect(payload.enforce_admins).toBe(true);
     expect(payload.restrictions).toEqual({ users: ["benmarten"] });
@@ -237,7 +243,11 @@ describe("github policy", () => {
   test("preserves an app-bound check for the required context without re-adding it", async () => {
     const stronger = {
       required_pull_request_reviews: { required_approving_review_count: 2 },
-      required_status_checks: { strict: true, contexts: [], checks: [{ context: "check", app_id: 456 }] },
+      required_status_checks: {
+        strict: true,
+        contexts: ["select-ci-runner / select-runner"],
+        checks: [{ context: "check", app_id: 456 }],
+      },
       enforce_admins: { enabled: true },
       required_conversation_resolution: { enabled: false },
       allow_force_pushes: { enabled: false },
@@ -249,7 +259,7 @@ describe("github policy", () => {
     const payload = JSON.parse(calls.find((call) => call.args.includes("PUT"))!.stdin!);
 
     expect(payload.required_status_checks.checks).toEqual([{ context: "check", app_id: 456 }]);
-    expect(payload.required_status_checks.contexts).toEqual([]);
+    expect(payload.required_status_checks.contexts).toEqual(["select-ci-runner / select-runner"]);
     expect(payload.required_conversation_resolution).toBe(true);
     expect(calls.some((call) => call.args.includes("POST"))).toBe(false);
   });
@@ -257,7 +267,7 @@ describe("github policy", () => {
   test("skips branch protection mutation when a stronger policy already meets the minimum", async () => {
     const stronger = {
       required_pull_request_reviews: { required_approving_review_count: 2 },
-      required_status_checks: { strict: true, contexts: ["check", "security-scan"] },
+      required_status_checks: { strict: true, contexts: ["check", "select-ci-runner / select-runner", "security-scan"] },
       enforce_admins: { enabled: true },
       restrictions: { users: [], apps: [] },
       required_conversation_resolution: { enabled: true },

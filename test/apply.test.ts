@@ -54,7 +54,7 @@ describe("applyRepo", () => {
     });
   });
 
-  test.each([1, 2, 3, 4])("reports completed and unattempted files when local write %s fails", async (failureAt) => {
+  test.each([1, 2, 3, 4, 5])("reports completed and unattempted files when local write %s fails", async (failureAt) => {
     await withTempRepo(async (repoPath) => {
       await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.3.6", scripts: { lint: "eslint ." } });
       await writeFile(join(repoPath, "bun.lock"), "", "utf8");
@@ -75,7 +75,7 @@ describe("applyRepo", () => {
         if (!("appliedFileChanges" in report)) throw error;
         expect(report.appliedFileChanges.filter((change) => change.status === "applied")).toHaveLength(failureAt - 1);
         expect(report.appliedFileChanges.filter((change) => change.status === "failed")).toHaveLength(1);
-        expect(report.appliedFileChanges.filter((change) => change.status === "unattempted")).toHaveLength(4 - failureAt);
+        expect(report.appliedFileChanges.filter((change) => change.status === "unattempted")).toHaveLength(5 - failureAt);
         for (const change of report.appliedFileChanges.filter((candidate) => candidate.status === "applied")) {
           expect(await exists(join(repoPath, change.path))).toBe(true);
         }
@@ -94,7 +94,7 @@ describe("applyRepo", () => {
 
       const report = await applyRepo(repoPath, "minimal", true);
 
-      expect(report.appliedFileChanges.filter((change) => change.status === "planned")).toHaveLength(4);
+      expect(report.appliedFileChanges.filter((change) => change.status === "planned")).toHaveLength(5);
       expect(await exists(join(repoPath, ".github", "workflows", "ci.yml"))).toBe(false);
     });
   });

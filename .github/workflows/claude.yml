@@ -16,10 +16,21 @@ permissions:
   actions: read
 
 jobs:
+  select_runner:
+    name: select-review-runner
+    if: contains(github.event.comment.body, '@claude')
+    uses: ./.github/workflows/runner-selection.yml
+    with:
+      selector_runs_on: ${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted"]' }}
+      min_online_linux_runners: 1
+    secrets:
+      ORG_RUNNERS_READ_TOKEN: ${{ secrets.ORG_RUNNERS_READ_TOKEN }}
+
   claude:
     name: code-review
-    if: contains(github.event.comment.body, '@claude')
-    runs-on: ubuntu-latest
+    needs: select_runner
+    if: always() && contains(github.event.comment.body, '@claude')
+    runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '["ubuntu-latest"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
