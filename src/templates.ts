@@ -430,12 +430,16 @@ trim_trailing_whitespace = false
 
 function setupSteps(detected: DetectedStack): string {
   const { packageManager } = detected;
-  if (packageManager === "bun" || packageManager === "unknown") {
+  if (packageManager === "bun") {
+    const version = detected.packageManagerVersion ?? "latest";
     return `      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-${detected.packageManagerVersion ? `        with:\n          bun-version: ${detected.packageManagerVersion}\n` : ""}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@${version}
+          echo "$RUNNER_TEMP/bun/node_modules/.bin" >> "$GITHUB_PATH"
 `;
   }
+
+  if (packageManager === "unknown") return "";
 
   if (packageManager === "pnpm") {
     if (!detected.packageManagerVersion) {

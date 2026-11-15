@@ -23,7 +23,7 @@ describe("templates", () => {
     expect(ci).toContain("name: select-ci-runner");
     expect(ci).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
     expect(ci).toContain("vars.QUALITY_RUNNER_SELECTOR || '[\"self-hosted\"]'");
-    expect(ci).toContain("uses: oven-sh/setup-bun@v2");
+    expect(ci).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@latest');
     expect(ci).toContain("run: bun install --frozen-lockfile");
     expect(ci).toContain("run: bun run lint");
     expect(ci).toContain("run: bun run typecheck");
@@ -103,14 +103,14 @@ describe("templates", () => {
     expect(workflow).toContain("      - 'main'");
     expect(workflow).toContain("schedule:");
     expect(workflow).toContain("uses: actions/checkout@v7");
-    expect(workflow).toContain("uses: oven-sh/setup-bun@v2");
+    expect(workflow).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@latest');
     expect(workflow).toContain("run: bun audit --audit-level=moderate");
     expect(workflow).not.toContain("dependency-review-action");
   });
 
   test("pins a supported Bun version for dependency auditing", () => {
     const workflow = renderDependencyReviewWorkflow({ ...baseDetected, packageManagerVersion: "1.3.6" });
-    expect(workflow).toContain("bun-version: 1.3.6");
+    expect(workflow).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@1.3.6');
   });
 
   test("rejects Bun versions without audit severity filtering", () => {
