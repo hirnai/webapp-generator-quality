@@ -106,7 +106,10 @@ describe("unified code quality", () => {
       const ci = renderCiWorkflow(await detectRepo(repoPath))
         .replace(/      # BEGIN managed source file limit\n[\s\S]*?      # END managed source file limit\n/, "")
         .replace("name: Code Quality", "name: CI")
-        .replace("    runs-on: ubuntu-latest", "    runs-on: [self-hosted, macOS, ARM64]")
+        .replace(
+          "    runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}",
+          "    runs-on: [self-hosted, macOS, ARM64]",
+        )
         .replace("uses: actions/checkout@v7", "uses: actions/checkout@v7\n        with:\n          ssh-key: |\n            src\n            test");
       await writeFile(join(repoPath, ".github/workflows/ci.yml"), ci);
       const deploy = "# Managed by webapp-generator quality\nname: Deploy\non:\n  workflow_run:\n    workflows:\n      - CI\njobs:\n  custom: keep-me\n";

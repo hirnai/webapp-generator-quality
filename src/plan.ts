@@ -17,6 +17,7 @@ import {
   renderDokkuDeployWorkflow,
   renderEditorConfig,
   renderPullRequestTemplate,
+  renderRunnerSelectionWorkflow,
   renderReviewMd,
   renderSecurityMd,
   dependencyAuditCompatibilityError,
@@ -42,6 +43,12 @@ type DesiredFile = {
 };
 
 const MINIMAL_FILES: DesiredFile[] = [
+  {
+    path: ".github/workflows/runner-selection.yml",
+    title: "Reusable GitHub Actions runner selection workflow",
+    checkId: "runner_selection_workflow",
+    render: renderRunnerSelectionWorkflow,
+  },
   {
     path: ".github/workflows/ci.yml",
     title: "GitHub Actions CI workflow",

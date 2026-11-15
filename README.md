@@ -20,6 +20,25 @@ All commands emit structured JSON for future UI consumption.
 - `standard`: `minimal` plus dependency audit, Claude review docs, `SECURITY.md`, and `CODEOWNERS`
 - `secure`: `standard` plus manual recommendations for CodeQL, secret scanning, and rulesets
 
+## Runner selection
+
+Generated CI, dependency audit, and Claude review workflows share
+`.github/workflows/runner-selection.yml`. By default the selector and jobs use
+`ubuntu-latest`, preserving the existing hosted-runner behavior.
+
+To opt into organization self-hosted runners, configure the repository variable
+`QUALITY_RUNNER_SELECTOR` with a JSON label array such as `["self-hosted"]`, and
+add the `ORG_RUNNERS_READ_TOKEN` Actions secret with organization **Self-hosted
+runners: read** permission. The selector can then route work to an online Linux
+x64 runner and choose `ubuntu-latest` if none are online. The selector itself
+runs on the configured labels, so set them to a runner that is available to the
+repository. Without the token, the helper uses Linux x64 self-hosted runners
+directly when the selector is configured with a `self-hosted` label; it cannot
+check availability or fall back automatically. Fork and Dependabot pull
+requests use GitHub-hosted runners so untrusted code does not execute on the
+self-hosted pool. Any GitHub-hosted fallback still requires hosted Actions
+budget.
+
 Apply creates missing files and preserves existing custom files. Managed workflows
 with supported repairs, including the file line limit, can be updated; repeated
 applies are idempotent.
@@ -65,6 +84,7 @@ These commands have separate responsibilities: `quality apply --deploy dokku` on
 ## Generated Files
 
 - `.github/workflows/ci.yml`
+- `.github/workflows/runner-selection.yml`
 - `.github/dependabot.yml`
 - `.github/workflows/dependency-review.yml` (package-manager audit; no GitHub Advanced Security required)
 - `.github/pull_request_template.md`
