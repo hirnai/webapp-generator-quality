@@ -22,7 +22,7 @@ describe("templates", () => {
     expect(ci).toContain("uses: ./.github/workflows/runner-selection.yml");
     expect(ci).toContain("name: select-ci-runner");
     expect(ci).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
-    expect(ci).toContain("vars.QUALITY_RUNNER_SELECTOR || '[\"self-hosted\"]'");
+    expect(ci).toContain("vars.QUALITY_RUNNER_SELECTOR || '[\"self-hosted\",\"Linux\",\"X64\"]'");
     expect(ci).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@latest');
     expect(ci).toContain("run: bun install --frozen-lockfile");
     expect(ci).toContain("run: bun run lint");
@@ -200,7 +200,7 @@ describe("templates", () => {
     const workflow = renderRunnerSelectionWorkflow();
 
     expect(workflow).toContain("on:\n  workflow_call:");
-    expect(workflow).toContain("default: '[\"ubuntu-latest\"]'");
+    expect(workflow).toContain("default: '[\"self-hosted\",\"Linux\",\"X64\"]'");
     expect(workflow).toContain("fromJSON(inputs.selector_runs_on)");
     expect(workflow).toContain("secrets.ORG_RUNNERS_READ_TOKEN");
     expect(workflow).toContain("Self-hosted");

@@ -18,7 +18,7 @@ jobs:
     name: select-dependency-review-runner
     uses: ./.github/workflows/runner-selection.yml
     with:
-      selector_runs_on: ${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted"]' }}
+      selector_runs_on: ${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
       min_online_linux_runners: 1
     secrets:
       ORG_RUNNERS_READ_TOKEN: ${{ secrets.ORG_RUNNERS_READ_TOKEN }}

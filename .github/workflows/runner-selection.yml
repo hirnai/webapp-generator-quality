@@ -8,7 +8,7 @@ on:
         description: JSON array of labels for the runner that performs selection. Set the QUALITY_RUNNER_SELECTOR repository variable to configure it.
         required: false
         type: string
-        default: '["ubuntu-latest"]'
+        default: '["self-hosted","Linux","X64"]'
       min_online_linux_runners:
         description: Minimum number of online Linux x64 runners required to select self-hosted.
         required: false

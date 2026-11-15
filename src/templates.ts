@@ -32,7 +32,7 @@ jobs:
     name: select-ci-runner
     uses: ./.github/workflows/runner-selection.yml
     with:
-      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted"]' }}
+      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
       min_online_linux_runners: 1
     secrets:
       ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
@@ -98,7 +98,7 @@ jobs:
     name: select-dependency-review-runner
     uses: ./.github/workflows/runner-selection.yml
     with:
-      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted"]' }}
+      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
       min_online_linux_runners: 1
     secrets:
       ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
@@ -257,7 +257,7 @@ jobs:
     if: contains(github.event.comment.body, '@claude')
     uses: ./.github/workflows/runner-selection.yml
     with:
-      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted"]' }}
+      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
       min_online_linux_runners: 1
     secrets:
       ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
@@ -290,7 +290,7 @@ on:
         description: JSON array of labels for the runner that performs selection. Set the QUALITY_RUNNER_SELECTOR repository variable to configure it.
         required: false
         type: string
-        default: '["ubuntu-latest"]'
+        default: '["self-hosted","Linux","X64"]'
       min_online_linux_runners:
         description: Minimum number of online Linux x64 runners required to select self-hosted.
         required: false

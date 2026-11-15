@@ -24,14 +24,15 @@ All commands emit structured JSON for future UI consumption.
 
 Generated CI, dependency audit, and Claude review workflows share
 `.github/workflows/runner-selection.yml`. By default, the selector and jobs use
-organization self-hosted runners. No runner-selection variable is required.
+organization self-hosted Linux x64 runners. No runner-selection variable is
+required.
 
 To check whether a Linux x64 self-hosted runner is online and automatically
 fall back to `ubuntu-latest` when none are online, add the `ORG_RUNNERS_READ_TOKEN`
 Actions secret with organization **Self-hosted runners: read** permission. This
 token is optional: without it, workflows use self-hosted Linux x64 runners
 directly and cannot check pool availability. The selector itself must start on
-a self-hosted runner, so it cannot make the fallback decision if every
+a self-hosted Linux x64 runner, so it cannot make the fallback decision if every
 self-hosted runner is offline. Fork and Dependabot pull requests use
 GitHub-hosted runners so untrusted code does not execute on the self-hosted
 pool. Any GitHub-hosted fallback still requires hosted Actions budget.
