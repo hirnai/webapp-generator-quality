@@ -24,7 +24,8 @@ All commands emit structured JSON for future UI consumption.
 
 Generated CI, dependency audit, and Claude review workflows share
 `.github/workflows/runner-selection.yml`. By default, the selector and jobs use
-organization self-hosted runners. No runner-selection variable is required.
+organization self-hosted Linux x64 runners. No runner-selection variable is
+required.
 
 To check whether a Linux x64 self-hosted runner is online and automatically
 fall back to `ubuntu-latest` when none are online, add the `ORG_RUNNERS_READ_TOKEN`
