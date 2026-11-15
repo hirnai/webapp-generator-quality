@@ -23,21 +23,21 @@ All commands emit structured JSON for future UI consumption.
 ## Runner selection
 
 Generated CI, dependency audit, and Claude review workflows share
-`.github/workflows/runner-selection.yml`. By default the selector and jobs use
-`ubuntu-latest`, preserving the existing hosted-runner behavior.
+`.github/workflows/runner-selection.yml`. By default, the selector and jobs use
+organization self-hosted runners. No runner-selection variable is required.
 
-To opt into organization self-hosted runners, configure the repository variable
-`QUALITY_RUNNER_SELECTOR` with a JSON label array such as `["self-hosted"]`, and
-add the `ORG_RUNNERS_READ_TOKEN` Actions secret with organization **Self-hosted
-runners: read** permission. The selector can then route work to an online Linux
-x64 runner and choose `ubuntu-latest` if none are online. The selector itself
-runs on the configured labels, so set them to a runner that is available to the
-repository. Without the token, the helper uses Linux x64 self-hosted runners
-directly when the selector is configured with a `self-hosted` label; it cannot
-check availability or fall back automatically. Fork and Dependabot pull
-requests use GitHub-hosted runners so untrusted code does not execute on the
-self-hosted pool. Any GitHub-hosted fallback still requires hosted Actions
-budget.
+To check whether a Linux x64 self-hosted runner is online and automatically
+fall back to `ubuntu-latest` when none are online, add the `ORG_RUNNERS_READ_TOKEN`
+Actions secret with organization **Self-hosted runners: read** permission. This
+token is optional: without it, workflows use self-hosted Linux x64 runners
+directly and cannot check pool availability. The selector itself must start on
+a self-hosted runner, so it cannot make the fallback decision if every
+self-hosted runner is offline. Fork and Dependabot pull requests use
+GitHub-hosted runners so untrusted code does not execute on the self-hosted
+pool. Any GitHub-hosted fallback still requires hosted Actions budget.
+
+Set the optional `QUALITY_RUNNER_SELECTOR` repository variable only if the
+selector job needs custom labels, for example `["self-hosted", "Linux", "X64"]`.
 
 Apply creates missing files and preserves existing custom files. Managed workflows
 with supported repairs, including the file line limit, can be updated; repeated

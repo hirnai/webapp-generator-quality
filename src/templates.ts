@@ -32,7 +32,7 @@ jobs:
     name: select-ci-runner
     uses: ./.github/workflows/runner-selection.yml
     with:
-      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["ubuntu-latest"]' }}
+      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted"]' }}
       min_online_linux_runners: 1
     secrets:
       ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
@@ -98,7 +98,7 @@ jobs:
     name: select-dependency-review-runner
     uses: ./.github/workflows/runner-selection.yml
     with:
-      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["ubuntu-latest"]' }}
+      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted"]' }}
       min_online_linux_runners: 1
     secrets:
       ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
@@ -209,10 +209,10 @@ permissions:
 jobs:
   select_runner:
     name: select-review-runner
-    if: vars.QUALITY_RUNNER_SELECTOR != '' && contains(github.event.comment.body, '@claude')
+    if: contains(github.event.comment.body, '@claude')
     uses: ./.github/workflows/runner-selection.yml
     with:
-      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["ubuntu-latest"]' }}
+      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted"]' }}
       min_online_linux_runners: 1
     secrets:
       ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}

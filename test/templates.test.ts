@@ -22,7 +22,7 @@ describe("templates", () => {
     expect(ci).toContain("uses: ./.github/workflows/runner-selection.yml");
     expect(ci).toContain("name: select-ci-runner");
     expect(ci).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
-    expect(ci).toContain("vars.QUALITY_RUNNER_SELECTOR");
+    expect(ci).toContain("vars.QUALITY_RUNNER_SELECTOR || '[\"self-hosted\"]'");
     expect(ci).toContain("uses: oven-sh/setup-bun@v2");
     expect(ci).toContain("run: bun install --frozen-lockfile");
     expect(ci).toContain("run: bun run lint");
