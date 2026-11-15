@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     name: check
-    runs-on: [self-hosted, macOS, ARM64, ci-hirnai]
+    runs-on: [self-hosted, macOS, ARM64]
 
     steps:
       - name: Checkout
