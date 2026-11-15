@@ -32,7 +32,7 @@ fall back to `ubuntu-latest` when none are online, add the `ORG_RUNNERS_READ_TOK
 Actions secret with organization **Self-hosted runners: read** permission. This
 token is optional: without it, workflows use self-hosted Linux x64 runners
 directly and cannot check pool availability. The selector itself must start on
-a self-hosted runner, so it cannot make the fallback decision if every
+a self-hosted Linux x64 runner, so it cannot make the fallback decision if every
 self-hosted runner is offline. Fork and Dependabot pull requests use
 GitHub-hosted runners so untrusted code does not execute on the self-hosted
 pool. Any GitHub-hosted fallback still requires hosted Actions budget.
