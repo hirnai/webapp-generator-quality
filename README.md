@@ -34,8 +34,9 @@ token is optional: without it, workflows use self-hosted Linux x64 runners
 directly and cannot check pool availability. The selector itself must start on
 a self-hosted Linux x64 runner, so it cannot make the fallback decision if every
 self-hosted runner is offline. Fork and Dependabot pull requests use
-GitHub-hosted runners so untrusted code does not execute on the self-hosted
-pool. Any GitHub-hosted fallback still requires hosted Actions budget.
+GitHub-hosted runners for workflows that execute project code. The dependency
+audit only reads repository files, so it may use the self-hosted pool for those
+pull requests. Any GitHub-hosted fallback still requires hosted Actions budget.
 
 Set the optional `QUALITY_RUNNER_SELECTOR` repository variable only if the
 selector job needs custom labels, for example `["self-hosted", "Linux", "X64"]`.

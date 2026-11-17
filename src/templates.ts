@@ -100,6 +100,7 @@ jobs:
     with:
       selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
       min_online_linux_runners: 1
+      allow_untrusted_self_hosted: true
     secrets:
       ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
 
@@ -296,6 +297,11 @@ on:
         required: false
         type: number
         default: 1
+      allow_untrusted_self_hosted:
+        description: Allow untrusted pull requests to use self-hosted runners. Only enable for workflows that read repository files without executing project code.
+        required: false
+        type: boolean
+        default: false
     secrets:
       ORG_RUNNERS_READ_TOKEN:
         description: Token with organization Self-hosted runners read permission.
@@ -326,6 +332,7 @@ jobs:
           ISSUE_IS_PR: \${{ github.event.issue.pull_request != null }}
           PR_HEAD_REPOSITORY: \${{ github.event.pull_request.head.repo.full_name }}
           MIN_ONLINE_LINUX_RUNNERS: \${{ inputs.min_online_linux_runners }}
+          ALLOW_UNTRUSTED_SELF_HOSTED: \${{ inputs.allow_untrusted_self_hosted }}
         run: |
           untrusted_pr=false
           if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "pull_request_review_comment" ]]; then
@@ -348,9 +355,9 @@ jobs:
             fi
           fi
 
-          if [[ "$untrusted_pr" == "true" ]]; then
+          if [[ "$untrusted_pr" == "true" && "$ALLOW_UNTRUSTED_SELF_HOSTED" != "true" ]]; then
             echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
-            echo "Untrusted fork or non-PR comment; selecting ubuntu-latest."
+            echo "Untrusted fork, Dependabot pull request, or non-PR comment; selecting ubuntu-latest."
             exit 0
           fi
 
