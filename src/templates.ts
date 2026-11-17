@@ -319,6 +319,7 @@ jobs:
           RUNNER_ORG: \${{ github.repository_owner }}
           SELECTOR_RUNS_ON: \${{ inputs.selector_runs_on }}
           EVENT_NAME: \${{ github.event_name }}
+          ACTOR: \${{ github.actor }}
           GITHUB_TOKEN: \${{ github.token }}
           GITHUB_REPOSITORY: \${{ github.repository }}
           ISSUE_NUMBER: \${{ github.event.issue.number }}
@@ -328,7 +329,7 @@ jobs:
         run: |
           untrusted_pr=false
           if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "pull_request_review_comment" ]]; then
-            if [[ "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
+            if [[ "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || "$ACTOR" == "dependabot[bot]" ]]; then
               untrusted_pr=true
             fi
           elif [[ "$EVENT_NAME" == "issue_comment" ]]; then
@@ -341,7 +342,7 @@ jobs:
                 -H "X-GitHub-Api-Version: 2022-11-28" \
                 "https://api.github.com/repos/$GITHUB_REPOSITORY/pulls/$ISSUE_NUMBER")
               pr_head_repository=$(jq -r '.head.repo.full_name // ""' <<< "$pull_request")
-              if [[ "$pr_head_repository" != "$GITHUB_REPOSITORY" ]]; then
+              if [[ "$pr_head_repository" != "$GITHUB_REPOSITORY" || "$ACTOR" == "dependabot[bot]" ]]; then
                 untrusted_pr=true
               fi
             fi
