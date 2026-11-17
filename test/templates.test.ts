@@ -208,6 +208,14 @@ describe("templates", () => {
     expect(workflow).toContain("runs_on=[\"ubuntu-latest\"]");
   });
 
+  test("keeps same-repository Dependabot pull requests on the self-hosted pool", () => {
+    const workflow = renderRunnerSelectionWorkflow();
+
+    expect(workflow).not.toContain("dependabot[bot]");
+    expect(workflow).toContain('if [[ "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then');
+    expect(workflow).toContain('if [[ "$pr_head_repository" != "$GITHUB_REPOSITORY" ]]; then');
+  });
+
   test("renders Dokku CD workflow on default-branch pushes without waiting for CI", () => {
     const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: "master" });
 
