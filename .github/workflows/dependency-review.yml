@@ -20,7 +20,6 @@ jobs:
     with:
       selector_runs_on: ${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
       min_online_linux_runners: 1
-      allow_untrusted_self_hosted: true
     secrets:
       ORG_RUNNERS_READ_TOKEN: ${{ secrets.ORG_RUNNERS_READ_TOKEN }}
 

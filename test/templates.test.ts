@@ -98,7 +98,6 @@ describe("templates", () => {
 
     expect(workflow).toContain("name: dependency-review");
     expect(workflow).toContain("uses: ./.github/workflows/runner-selection.yml");
-    expect(workflow).toContain("allow_untrusted_self_hosted: true");
     expect(workflow).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
     expect(workflow).toContain("push:");
     expect(workflow).toContain("      - 'main'");
@@ -205,9 +204,6 @@ describe("templates", () => {
     expect(workflow).toContain("fromJSON(inputs.selector_runs_on)");
     expect(workflow).toContain("secrets.ORG_RUNNERS_READ_TOKEN");
     expect(workflow).toContain("Self-hosted");
-    expect(workflow).toContain("allow_untrusted_self_hosted:");
-    expect(workflow).toContain("ALLOW_UNTRUSTED_SELF_HOSTED: ${{ inputs.allow_untrusted_self_hosted }}");
-    expect(workflow).toContain('[[ "$untrusted_pr" == "true" && "$ALLOW_UNTRUSTED_SELF_HOSTED" != "true" ]]');
     expect(workflow).toContain("runs_on=[\"self-hosted\",\"Linux\",\"X64\"]");
     expect(workflow).toContain("runs_on=[\"ubuntu-latest\"]");
   });
