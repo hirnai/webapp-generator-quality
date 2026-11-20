@@ -21,8 +21,8 @@ describe("templates", () => {
     expect(ci).toContain("uses: actions/checkout@v7");
     expect(ci).toContain("uses: ./.github/workflows/runner-selection.yml");
     expect(ci).toContain("name: select-ci-runner");
-    expect(ci).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
-    expect(ci).toContain("vars.QUALITY_RUNNER_SELECTOR || '[\"self-hosted\",\"Linux\",\"X64\"]'");
+    expect(ci).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on) }}");
+    expect(ci).not.toContain("ubuntu-latest");
     expect(ci).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@latest');
     expect(ci).toContain("run: bun install --frozen-lockfile");
     expect(ci).toContain("run: bun run lint");
@@ -98,7 +98,7 @@ describe("templates", () => {
 
     expect(workflow).toContain("name: dependency-review");
     expect(workflow).toContain("uses: ./.github/workflows/runner-selection.yml");
-    expect(workflow).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
+    expect(workflow).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on) }}");
     expect(workflow).toContain("push:");
     expect(workflow).toContain("      - 'main'");
     expect(workflow).toContain("schedule:");
@@ -192,20 +192,54 @@ describe("templates", () => {
     expect(workflow).toContain("secrets.CLAUDE_CODE_OAUTH_TOKEN");
     expect(workflow).toContain("actions: read");
     expect(workflow).toContain("uses: ./.github/workflows/runner-selection.yml");
-    expect(workflow).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}");
-    expect(workflow).toContain("if: always() && contains(github.event.comment.body, '@claude')");
+    expect(workflow).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on) }}");
+    expect(workflow).toContain("if: success() && contains(github.event.comment.body, '@claude')");
+    expect(workflow).toContain("github.event.comment.author_association == 'COLLABORATOR'");
   });
 
-  test("renders reusable runner selection with a hosted default and optional org runner fallback", () => {
+  test("renders reusable runner selection that rejects forks and uses self-hosted only", async () => {
     const workflow = renderRunnerSelectionWorkflow();
 
     expect(workflow).toContain("on:\n  workflow_call:");
-    expect(workflow).toContain("default: '[\"self-hosted\",\"Linux\",\"X64\"]'");
-    expect(workflow).toContain("fromJSON(inputs.selector_runs_on)");
-    expect(workflow).toContain("secrets.ORG_RUNNERS_READ_TOKEN");
+    expect(workflow).toContain("runs-on: [self-hosted, Linux, X64]");
+    expect(workflow).toContain("Event or PR is not allowed to run on self-hosted runners.");
+    expect(workflow.match(/^\s*PR_AUTHOR:/gm)).toHaveLength(1);
+    expect(workflow).toContain("            *)");
+    expect(workflow).toContain("untrusted_pr=true");
     expect(workflow).toContain("Self-hosted");
     expect(workflow).toContain("runs_on=[\"self-hosted\",\"Linux\",\"X64\"]");
-    expect(workflow).toContain("runs_on=[\"ubuntu-latest\"]");
+    expect(workflow).not.toContain("ubuntu-latest");
+    expect(await Bun.file(".github/workflows/runner-selection.yml").text()).toBe(`${workflow.trimEnd()}\n`);
+  });
+
+  test("runner selector allows same-repository Dependabot CI and fails closed on forks or other events", () => {
+    const workflow = renderRunnerSelectionWorkflow();
+    const parsed = Bun.YAML.parse(workflow) as {
+      jobs: { select: { steps: Array<{ run: string }> } };
+    };
+    const script = parsed.jobs.select.steps[0]!.run;
+    const runSelector = (eventName: string, extraEnv: Record<string, string> = {}) =>
+      Bun.spawnSync(["bash", "-e", "-o", "pipefail", "-c", script], {
+        env: {
+          ...process.env,
+          EVENT_NAME: eventName,
+          GITHUB_REPOSITORY: "hirnai/example",
+          GITHUB_OUTPUT: "/dev/null",
+          PR_HEAD_REPOSITORY: "hirnai/example",
+          PR_AUTHOR: "benmarten",
+          ...extraEnv,
+        },
+      });
+
+    expect(runSelector("push").exitCode).toBe(0);
+    expect(runSelector("pull_request").exitCode).toBe(0);
+    expect(runSelector("pull_request", { PR_HEAD_REPOSITORY: "attacker/fork" }).exitCode).toBe(1);
+    expect(runSelector("pull_request", { PR_AUTHOR: "dependabot[bot]" }).exitCode).toBe(0);
+    expect(runSelector("pull_request_review_comment", { PR_AUTHOR: "dependabot[bot]" }).exitCode).toBe(1);
+    expect(runSelector("issue_comment", { ISSUE_IS_PR: "false" }).exitCode).toBe(1);
+    expect(runSelector("pull_request_target").exitCode).toBe(1);
+    expect(runSelector("workflow_run").exitCode).toBe(1);
+    expect(runSelector("pull_request_review").exitCode).toBe(1);
   });
 
   test("renders Dokku CD workflow on default-branch pushes without waiting for CI", () => {
@@ -214,6 +248,8 @@ describe("templates", () => {
     expect(workflow).toContain("name: Deploy");
     expect(workflow).toContain("name: Deploy to Dokku");
     expect(workflow).toContain("  push:");
+    expect(workflow).not.toContain("pull_request:");
+    expect(workflow).not.toContain("pull_request_target:");
     expect(workflow).not.toContain("workflow_run:");
     expect(workflow).not.toContain("Code Quality");
     expect(workflow).toContain("      - 'master'");

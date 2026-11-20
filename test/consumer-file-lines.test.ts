@@ -107,7 +107,7 @@ describe("unified code quality", () => {
         .replace(/      # BEGIN managed source file limit\n[\s\S]*?      # END managed source file limit\n/, "")
         .replace("name: Code Quality", "name: CI")
         .replace(
-          "    runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '[\"ubuntu-latest\"]') }}",
+          "    runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on) }}",
           "    runs-on: [self-hosted, macOS, ARM64]",
         )
         .replace("uses: actions/checkout@v7", "uses: actions/checkout@v7\n        with:\n          ssh-key: |\n            src\n            test");

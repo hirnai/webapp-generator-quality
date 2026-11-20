@@ -185,7 +185,16 @@ describe("detectRepo", () => {
       const remotePath = await initRepoWithRemoteDefault(repoPath, "main");
       spawnSync("git", ["checkout", "-b", "trunk"], { cwd: repoPath });
       spawnSync("git", ["push", "origin", "trunk"], { cwd: repoPath });
-      spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/trunk"], { cwd: remotePath });
+      const changedRemoteHead = spawnSync("git", ["--git-dir", remotePath, "symbolic-ref", "HEAD", "refs/heads/trunk"], {
+        encoding: "utf8",
+      });
+      expect(changedRemoteHead.status).toBe(0);
+      const advertisedHead = spawnSync("git", ["ls-remote", "--symref", "origin", "HEAD"], {
+        cwd: repoPath,
+        encoding: "utf8",
+      });
+      expect(advertisedHead.status).toBe(0);
+      expect(advertisedHead.stdout).toContain("ref: refs/heads/trunk\tHEAD");
       spawnSync("git", ["checkout", "-b", "feature/review"], { cwd: repoPath });
       const cachedHead = spawnSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], {
         cwd: repoPath,

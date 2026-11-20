@@ -22,23 +22,18 @@ All commands emit structured JSON for future UI consumption.
 
 ## Runner selection
 
-Generated CI, dependency audit, and Claude review workflows share
-`.github/workflows/runner-selection.yml`. By default, the selector and jobs use
-organization self-hosted Linux x64 runners. No runner-selection variable is
-required.
-
-To check whether a Linux x64 self-hosted runner is online and automatically
-fall back to `ubuntu-latest` when none are online, add the `ORG_RUNNERS_READ_TOKEN`
-Actions secret with organization **Self-hosted runners: read** permission. This
-token is optional: without it, workflows use self-hosted Linux x64 runners
-directly and cannot check pool availability. The selector itself must start on
-a self-hosted Linux x64 runner, so it cannot make the fallback decision if every
-self-hosted runner is offline. Fork and Dependabot pull requests use
-GitHub-hosted runners so untrusted code does not execute on the self-hosted
-pool. Any GitHub-hosted fallback still requires hosted Actions budget.
-
-Set the optional `QUALITY_RUNNER_SELECTOR` repository variable only if the
-selector job needs custom labels, for example `["self-hosted", "Linux", "X64"]`.
+Generated CI, dependency audit, Claude review, and Dokku deployment jobs use
+self-hosted Linux x64 runners only. The selector job also runs on that pool, and
+jobs wait there when no matching runner is available; no GitHub-hosted fallback
+is configured. The selector rejects fork pull requests and allows same-repository Dependabot
+CI on the self-hosted Linux x64 pool. The Claude comment workflow continues to
+reject Dependabot PRs, so its secret-backed review job cannot run for them. For
+private repositories, keep GitHub's **Run workflows from fork pull requests**
+setting disabled (`run_workflows_from_fork_pull_requests: false`). That setting
+is the security boundary because pull request workflows can be changed by the
+pull request itself. This tool does not change GitHub settings. Public
+repositories need a separate runner approval and isolation policy before using
+self-hosted pull request workflows.
 
 Apply creates missing files and preserves existing custom files. Managed workflows
 with supported repairs, including the file line limit, can be updated; repeated
