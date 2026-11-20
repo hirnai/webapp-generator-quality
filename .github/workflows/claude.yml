@@ -20,17 +20,12 @@ jobs:
     name: select-review-runner
     if: contains(github.event.comment.body, '@claude')
     uses: ./.github/workflows/runner-selection.yml
-    with:
-      selector_runs_on: ${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
-      min_online_linux_runners: 1
-    secrets:
-      ORG_RUNNERS_READ_TOKEN: ${{ secrets.ORG_RUNNERS_READ_TOKEN }}
 
   claude:
     name: code-review
     needs: select_runner
-    if: always() && contains(github.event.comment.body, '@claude')
-    runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '["ubuntu-latest"]') }}
+    if: success() && contains(github.event.comment.body, '@claude')
+    runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7

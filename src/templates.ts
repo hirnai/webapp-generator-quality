@@ -31,15 +31,10 @@ jobs:
   select_runner:
     name: select-ci-runner
     uses: ./.github/workflows/runner-selection.yml
-    with:
-      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
-      min_online_linux_runners: 1
-    secrets:
-      ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
 
   check:
     needs: select_runner
-    runs-on: \${{ fromJSON(needs.select_runner.outputs.runs_on || '["ubuntu-latest"]') }}
+    runs-on: \${{ fromJSON(needs.select_runner.outputs.runs_on) }}
 
     steps:
       - name: Checkout
@@ -97,17 +92,12 @@ jobs:
   select_runner:
     name: select-dependency-review-runner
     uses: ./.github/workflows/runner-selection.yml
-    with:
-      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
-      min_online_linux_runners: 1
-    secrets:
-      ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
 
   dependency-audit:
     # Keep this check name stable for repositories that already require it.
     name: dependency-review
     needs: select_runner
-    runs-on: \${{ fromJSON(needs.select_runner.outputs.runs_on || '["ubuntu-latest"]') }}
+    runs-on: \${{ fromJSON(needs.select_runner.outputs.runs_on) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -143,7 +133,7 @@ concurrency:
 jobs:
   deploy:
     name: Deploy to Dokku
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     env:
       DOKKU_HOST: \${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}
       DOKKU_APP: \${{ vars.DOKKU_APP || secrets.DOKKU_APP }}
@@ -256,17 +246,12 @@ jobs:
     name: select-review-runner
     if: contains(github.event.comment.body, '@claude')
     uses: ./.github/workflows/runner-selection.yml
-    with:
-      selector_runs_on: \${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
-      min_online_linux_runners: 1
-    secrets:
-      ORG_RUNNERS_READ_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
 
   claude:
     name: code-review
     needs: select_runner
-    if: always() && contains(github.event.comment.body, '@claude')
-    runs-on: \${{ fromJSON(needs.select_runner.outputs.runs_on || '["ubuntu-latest"]') }}
+    if: success() && contains(github.event.comment.body, '@claude')
+    runs-on: \${{ fromJSON(needs.select_runner.outputs.runs_on) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -285,51 +270,34 @@ name: Reusable runner selection
 
 on:
   workflow_call:
-    inputs:
-      selector_runs_on:
-        description: JSON array of labels for the runner that performs selection. Set the QUALITY_RUNNER_SELECTOR repository variable to configure it.
-        required: false
-        type: string
-        default: '["self-hosted","Linux","X64"]'
-      min_online_linux_runners:
-        description: Minimum number of online Linux x64 runners required to select self-hosted.
-        required: false
-        type: number
-        default: 1
-    secrets:
-      ORG_RUNNERS_READ_TOKEN:
-        description: Token with organization Self-hosted runners read permission.
-        required: false
     outputs:
       runs_on:
-        description: JSON array for the selected runs-on value.
+        description: Self-hosted runner labels for the selected runs-on value.
         value: \${{ jobs.select.outputs.runs_on }}
 
 jobs:
   select:
     name: select-runner
-    runs-on: \${{ fromJSON(inputs.selector_runs_on) }}
+    runs-on: [self-hosted, Linux, X64]
     outputs:
       runs_on: \${{ steps.select.outputs.runs_on }}
     steps:
-      - name: Select a runner
+      - name: Reject untrusted pull request code
         id: select
         env:
-          RUNNERS_TOKEN: \${{ secrets.ORG_RUNNERS_READ_TOKEN }}
-          RUNNER_ORG: \${{ github.repository_owner }}
-          SELECTOR_RUNS_ON: \${{ inputs.selector_runs_on }}
           EVENT_NAME: \${{ github.event_name }}
-          ACTOR: \${{ github.actor }}
           GITHUB_TOKEN: \${{ github.token }}
           GITHUB_REPOSITORY: \${{ github.repository }}
           ISSUE_NUMBER: \${{ github.event.issue.number }}
           ISSUE_IS_PR: \${{ github.event.issue.pull_request != null }}
           PR_HEAD_REPOSITORY: \${{ github.event.pull_request.head.repo.full_name }}
-          MIN_ONLINE_LINUX_RUNNERS: \${{ inputs.min_online_linux_runners }}
+          PR_AUTHOR: \${{ github.event.pull_request.user.login }}
+          PR_AUTHOR: \${{ github.event.pull_request.user.login }}
+        shell: bash
         run: |
           untrusted_pr=false
           if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "pull_request_review_comment" ]]; then
-            if [[ "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || "$ACTOR" == "dependabot[bot]" ]]; then
+            if [[ "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || "$PR_AUTHOR" == "dependabot[bot]" ]]; then
               untrusted_pr=true
             fi
           elif [[ "$EVENT_NAME" == "issue_comment" ]]; then
@@ -342,47 +310,19 @@ jobs:
                 -H "X-GitHub-Api-Version: 2022-11-28" \
                 "https://api.github.com/repos/$GITHUB_REPOSITORY/pulls/$ISSUE_NUMBER")
               pr_head_repository=$(jq -r '.head.repo.full_name // ""' <<< "$pull_request")
-              if [[ "$pr_head_repository" != "$GITHUB_REPOSITORY" || "$ACTOR" == "dependabot[bot]" ]]; then
+              pr_author=$(jq -r '.user.login // ""' <<< "$pull_request")
+              if [[ "$pr_head_repository" != "$GITHUB_REPOSITORY" || "$pr_author" == "dependabot[bot]" ]]; then
                 untrusted_pr=true
               fi
             fi
           fi
 
           if [[ "$untrusted_pr" == "true" ]]; then
-            echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
-            echo "Untrusted fork or non-PR comment; selecting ubuntu-latest."
-            exit 0
+            echo "::error::Untrusted fork, Dependabot, or non-PR comment is not run on self-hosted runners."
+            exit 1
           fi
 
-          if [[ -z "$RUNNERS_TOKEN" ]]; then
-            if [[ "$SELECTOR_RUNS_ON" == *'"self-hosted"'* ]]; then
-              echo 'runs_on=["self-hosted","Linux","X64"]' >> "$GITHUB_OUTPUT"
-              echo "::warning::ORG_RUNNERS_READ_TOKEN is missing; selecting self-hosted Linux x64 without checking pool availability."
-            else
-              echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
-              echo "::warning::ORG_RUNNERS_READ_TOKEN is missing; selecting ubuntu-latest."
-            fi
-            exit 0
-          fi
-
-          runners=$(curl --fail-with-body --silent --show-error \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $RUNNERS_TOKEN" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/orgs/$RUNNER_ORG/actions/runners?per_page=100")
-
-          available_count=$(jq '[.runners[] | select(
-            .status == "online" and
-            ([.labels[].name] | contains(["self-hosted", "Linux", "X64"]))
-          )] | length' <<< "$runners")
-
-          if (( available_count >= MIN_ONLINE_LINUX_RUNNERS )); then
-            echo 'runs_on=["self-hosted","Linux","X64"]' >> "$GITHUB_OUTPUT"
-            echo "Using self-hosted Linux x64 runners ($available_count online)."
-          else
-            echo 'runs_on=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
-            echo "Using ubuntu-latest ($available_count online Linux x64 runners; $MIN_ONLINE_LINUX_RUNNERS required)."
-          fi
+          echo 'runs_on=["self-hosted","Linux","X64"]' >> "$GITHUB_OUTPUT"
 `);
 }
 

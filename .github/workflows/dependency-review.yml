@@ -17,17 +17,12 @@ jobs:
   select_runner:
     name: select-dependency-review-runner
     uses: ./.github/workflows/runner-selection.yml
-    with:
-      selector_runs_on: ${{ vars.QUALITY_RUNNER_SELECTOR || '["self-hosted","Linux","X64"]' }}
-      min_online_linux_runners: 1
-    secrets:
-      ORG_RUNNERS_READ_TOKEN: ${{ secrets.ORG_RUNNERS_READ_TOKEN }}
 
   dependency-audit:
     # Keep this check name stable for repositories that already require it.
     name: dependency-review
     needs: select_runner
-    runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
