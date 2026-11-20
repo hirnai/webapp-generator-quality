@@ -235,6 +235,7 @@ describe("templates", () => {
     expect(runSelector("pull_request").exitCode).toBe(0);
     expect(runSelector("pull_request", { PR_HEAD_REPOSITORY: "attacker/fork" }).exitCode).toBe(1);
     expect(runSelector("pull_request", { PR_AUTHOR: "dependabot[bot]" }).exitCode).toBe(0);
+    expect(runSelector("pull_request_review_comment", { PR_AUTHOR: "dependabot[bot]" }).exitCode).toBe(1);
     expect(runSelector("issue_comment", { ISSUE_IS_PR: "false" }).exitCode).toBe(1);
     expect(runSelector("pull_request_target").exitCode).toBe(1);
     expect(runSelector("workflow_run").exitCode).toBe(1);
