@@ -25,12 +25,13 @@ All commands emit structured JSON for future UI consumption.
 Generated CI, dependency audit, Claude review, and Dokku deployment jobs use
 self-hosted Linux x64 runners only. The selector job also runs on that pool, and
 jobs wait there when no matching runner is available; no GitHub-hosted fallback
-is configured. The selector rejects fork and Dependabot pull requests. The
-GitHub repository setting that disables workflows from private fork pull
-requests is the security boundary because pull request workflows can be changed
-by the pull request itself. Keep that setting disabled in repositories using
-these templates; this tool does not change GitHub settings. Review runner access
-and workflow approval settings when configuring a new repository.
+is configured. The selector rejects fork and Dependabot pull requests. For
+private repositories, keep GitHub's **Run workflows from fork pull requests**
+setting disabled (`run_workflows_from_fork_pull_requests: false`). That setting
+is the security boundary because pull request workflows can be changed by the
+pull request itself. This tool does not change GitHub settings. Public
+repositories need a separate runner approval and isolation policy before using
+self-hosted pull request workflows.
 
 Apply creates missing files and preserves existing custom files. Managed workflows
 with supported repairs, including the file line limit, can be updated; repeated

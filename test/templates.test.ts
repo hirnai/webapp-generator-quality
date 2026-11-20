@@ -212,6 +212,34 @@ describe("templates", () => {
     expect(await Bun.file(".github/workflows/runner-selection.yml").text()).toBe(`${workflow.trimEnd()}\n`);
   });
 
+  test("runner selector allows trusted events and fails closed on other events", () => {
+    const workflow = renderRunnerSelectionWorkflow();
+    const parsed = Bun.YAML.parse(workflow) as {
+      jobs: { select: { steps: Array<{ run: string }> } };
+    };
+    const script = parsed.jobs.select.steps[0]!.run;
+    const runSelector = (eventName: string, extraEnv: Record<string, string> = {}) =>
+      Bun.spawnSync(["bash", "-e", "-o", "pipefail", "-c", script], {
+        env: {
+          ...process.env,
+          EVENT_NAME: eventName,
+          GITHUB_REPOSITORY: "hirnai/example",
+          GITHUB_OUTPUT: "/dev/null",
+          PR_HEAD_REPOSITORY: "hirnai/example",
+          PR_AUTHOR: "benmarten",
+          ...extraEnv,
+        },
+      });
+
+    expect(runSelector("push").exitCode).toBe(0);
+    expect(runSelector("pull_request").exitCode).toBe(0);
+    expect(runSelector("pull_request", { PR_HEAD_REPOSITORY: "attacker/fork" }).exitCode).toBe(1);
+    expect(runSelector("pull_request", { PR_AUTHOR: "dependabot[bot]" }).exitCode).toBe(1);
+    expect(runSelector("pull_request_target").exitCode).toBe(1);
+    expect(runSelector("workflow_run").exitCode).toBe(1);
+    expect(runSelector("pull_request_review").exitCode).toBe(1);
+  });
+
   test("renders Dokku CD workflow on default-branch pushes without waiting for CI", () => {
     const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: "master" });
 
