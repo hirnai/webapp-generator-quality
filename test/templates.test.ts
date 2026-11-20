@@ -197,7 +197,7 @@ describe("templates", () => {
     expect(workflow).toContain("github.event.comment.author_association == 'COLLABORATOR'");
   });
 
-  test("renders reusable runner selection that rejects untrusted code and uses self-hosted only", async () => {
+  test("renders reusable runner selection that rejects forks and uses self-hosted only", async () => {
     const workflow = renderRunnerSelectionWorkflow();
 
     expect(workflow).toContain("on:\n  workflow_call:");
@@ -212,7 +212,7 @@ describe("templates", () => {
     expect(await Bun.file(".github/workflows/runner-selection.yml").text()).toBe(`${workflow.trimEnd()}\n`);
   });
 
-  test("runner selector allows trusted events and fails closed on other events", () => {
+  test("runner selector allows same-repository Dependabot CI and fails closed on forks or other events", () => {
     const workflow = renderRunnerSelectionWorkflow();
     const parsed = Bun.YAML.parse(workflow) as {
       jobs: { select: { steps: Array<{ run: string }> } };
@@ -234,7 +234,8 @@ describe("templates", () => {
     expect(runSelector("push").exitCode).toBe(0);
     expect(runSelector("pull_request").exitCode).toBe(0);
     expect(runSelector("pull_request", { PR_HEAD_REPOSITORY: "attacker/fork" }).exitCode).toBe(1);
-    expect(runSelector("pull_request", { PR_AUTHOR: "dependabot[bot]" }).exitCode).toBe(1);
+    expect(runSelector("pull_request", { PR_AUTHOR: "dependabot[bot]" }).exitCode).toBe(0);
+    expect(runSelector("issue_comment", { ISSUE_IS_PR: "false" }).exitCode).toBe(1);
     expect(runSelector("pull_request_target").exitCode).toBe(1);
     expect(runSelector("workflow_run").exitCode).toBe(1);
     expect(runSelector("pull_request_review").exitCode).toBe(1);
