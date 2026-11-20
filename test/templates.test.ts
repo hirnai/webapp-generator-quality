@@ -194,18 +194,22 @@ describe("templates", () => {
     expect(workflow).toContain("uses: ./.github/workflows/runner-selection.yml");
     expect(workflow).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on) }}");
     expect(workflow).toContain("if: success() && contains(github.event.comment.body, '@claude')");
+    expect(workflow).toContain("github.event.comment.author_association == 'COLLABORATOR'");
   });
 
-  test("renders reusable runner selection that rejects untrusted code and uses self-hosted only", () => {
+  test("renders reusable runner selection that rejects untrusted code and uses self-hosted only", async () => {
     const workflow = renderRunnerSelectionWorkflow();
 
     expect(workflow).toContain("on:\n  workflow_call:");
     expect(workflow).toContain("runs-on: [self-hosted, Linux, X64]");
-    expect(workflow).toContain("Untrusted fork, Dependabot, or non-PR comment is not run on self-hosted runners.");
-    expect(workflow).toContain("PR_AUTHOR");
+    expect(workflow).toContain("Event or PR is not allowed to run on self-hosted runners.");
+    expect(workflow.match(/^\s*PR_AUTHOR:/gm)).toHaveLength(1);
+    expect(workflow).toContain("            *)");
+    expect(workflow).toContain("untrusted_pr=true");
     expect(workflow).toContain("Self-hosted");
     expect(workflow).toContain("runs_on=[\"self-hosted\",\"Linux\",\"X64\"]");
     expect(workflow).not.toContain("ubuntu-latest");
+    expect(await Bun.file(".github/workflows/runner-selection.yml").text()).toBe(`${workflow.trimEnd()}\n`);
   });
 
   test("renders Dokku CD workflow on default-branch pushes without waiting for CI", () => {
@@ -214,6 +218,8 @@ describe("templates", () => {
     expect(workflow).toContain("name: Deploy");
     expect(workflow).toContain("name: Deploy to Dokku");
     expect(workflow).toContain("  push:");
+    expect(workflow).not.toContain("pull_request:");
+    expect(workflow).not.toContain("pull_request_target:");
     expect(workflow).not.toContain("workflow_run:");
     expect(workflow).not.toContain("Code Quality");
     expect(workflow).toContain("      - 'master'");

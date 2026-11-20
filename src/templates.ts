@@ -244,7 +244,7 @@ permissions:
 jobs:
   select_runner:
     name: select-review-runner
-    if: contains(github.event.comment.body, '@claude')
+    if: contains(github.event.comment.body, '@claude') && (github.event_name != 'issue_comment' || github.event.issue.pull_request != null) && (github.event.comment.author_association == 'OWNER' || github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'COLLABORATOR')
     uses: ./.github/workflows/runner-selection.yml
 
   claude:
@@ -292,33 +292,40 @@ jobs:
           ISSUE_IS_PR: \${{ github.event.issue.pull_request != null }}
           PR_HEAD_REPOSITORY: \${{ github.event.pull_request.head.repo.full_name }}
           PR_AUTHOR: \${{ github.event.pull_request.user.login }}
-          PR_AUTHOR: \${{ github.event.pull_request.user.login }}
         shell: bash
         run: |
           untrusted_pr=false
-          if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "pull_request_review_comment" ]]; then
-            if [[ "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || "$PR_AUTHOR" == "dependabot[bot]" ]]; then
-              untrusted_pr=true
-            fi
-          elif [[ "$EVENT_NAME" == "issue_comment" ]]; then
-            if [[ "$ISSUE_IS_PR" != "true" ]]; then
-              untrusted_pr=true
-            else
-              pull_request=$(curl --fail-with-body --silent --show-error \
-                -H "Accept: application/vnd.github+json" \
-                -H "Authorization: Bearer $GITHUB_TOKEN" \
-                -H "X-GitHub-Api-Version: 2022-11-28" \
-                "https://api.github.com/repos/$GITHUB_REPOSITORY/pulls/$ISSUE_NUMBER")
-              pr_head_repository=$(jq -r '.head.repo.full_name // ""' <<< "$pull_request")
-              pr_author=$(jq -r '.user.login // ""' <<< "$pull_request")
-              if [[ "$pr_head_repository" != "$GITHUB_REPOSITORY" || "$pr_author" == "dependabot[bot]" ]]; then
+          case "$EVENT_NAME" in
+            push|schedule|workflow_dispatch)
+              ;;
+            pull_request|pull_request_review_comment)
+              if [[ "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || -z "$PR_AUTHOR" || "$PR_AUTHOR" == "dependabot[bot]" ]]; then
                 untrusted_pr=true
               fi
-            fi
-          fi
+              ;;
+            issue_comment)
+              if [[ "$ISSUE_IS_PR" != "true" ]]; then
+                untrusted_pr=true
+              else
+                pull_request=$(curl --fail-with-body --silent --show-error \\
+                  -H "Accept: application/vnd.github+json" \\
+                  -H "Authorization: Bearer $GITHUB_TOKEN" \\
+                  -H "X-GitHub-Api-Version: 2022-11-28" \\
+                  "https://api.github.com/repos/$GITHUB_REPOSITORY/pulls/$ISSUE_NUMBER")
+                pr_head_repository=$(jq -r '.head.repo.full_name // ""' <<< "$pull_request")
+                pr_author=$(jq -r '.user.login // ""' <<< "$pull_request")
+                if [[ "$pr_head_repository" != "$GITHUB_REPOSITORY" || -z "$pr_author" || "$pr_author" == "dependabot[bot]" ]]; then
+                  untrusted_pr=true
+                fi
+              fi
+              ;;
+            *)
+              untrusted_pr=true
+              ;;
+          esac
 
           if [[ "$untrusted_pr" == "true" ]]; then
-            echo "::error::Untrusted fork, Dependabot, or non-PR comment is not run on self-hosted runners."
+            echo "::error::Event or PR is not allowed to run on self-hosted runners."
             exit 1
           fi
 
