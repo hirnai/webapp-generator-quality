@@ -6,7 +6,15 @@ const END = "      # END managed source file limit\n";
 export const managedFileLinesSteps = () => START + renderFileLinesSteps() + END;
 
 type Step = { name?: string; run?: unknown; uses?: string; if?: unknown; with?: { "sparse-checkout"?: unknown; path?: unknown; repository?: unknown; ref?: unknown } };
-export type QualityJob = { "continue-on-error"?: unknown; if?: unknown; strategy?: unknown; steps?: Step[] };
+export type QualityJob = {
+  "continue-on-error"?: unknown;
+  if?: unknown;
+  needs?: unknown;
+  "runs-on"?: unknown;
+  uses?: unknown;
+  strategy?: unknown;
+  steps?: Step[];
+};
 
 function safeStrategy(strategy: unknown): boolean {
   if (strategy === undefined) return true;
@@ -20,8 +28,23 @@ function safeStrategy(strategy: unknown): boolean {
       || typeof value === "string" && !value.includes("${{")));
 }
 
-const safeJob = (job: QualityJob | undefined) => {
-  if (!job || job.if !== undefined || job["continue-on-error"] !== undefined || !safeStrategy(job.strategy) || !Array.isArray(job.steps)) return false;
+const trustedRunnerSelectionGate = (
+  id: string,
+  job: QualityJob,
+  jobs: Record<string, QualityJob>,
+) => {
+  const needs = Array.isArray(job.needs) ? job.needs : [job.needs];
+  return id === "check"
+    && job.if === "always() && needs.select_runner.result == 'success'"
+    && needs.length === 1
+    && needs[0] === "select_runner"
+    && job["runs-on"] === "${{ fromJSON(needs.select_runner.outputs.runs_on) }}"
+    && jobs.select_runner?.uses === "./.github/workflows/runner-selection.yml";
+};
+
+const safeJob = (id: string, job: QualityJob | undefined, jobs: Record<string, QualityJob>) => {
+  if (!job || (job.if !== undefined && !trustedRunnerSelectionGate(id, job, jobs))
+    || job["continue-on-error"] !== undefined || !safeStrategy(job.strategy) || !Array.isArray(job.steps)) return false;
   const checkout = job.steps.find(step => typeof step?.uses === "string" && step.uses.startsWith("actions/checkout@"));
   return Boolean(checkout && checkout.if === undefined && !checkout.with?.path && !checkout.with?.repository
     && !checkout.with?.ref && checkout.with?.["sparse-checkout"] === undefined);
@@ -32,13 +55,13 @@ export function selectQualityJob(jobs: Record<string, QualityJob> | undefined): 
   if (!jobs) return null;
   // Keep a valid guard in its existing safe job; changing preferred job IDs must
   // not create perpetual drift or duplicate guards in otherwise compliant CI.
-  const guarded = Object.entries(jobs).find(([id, job]) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && safeJob(job)
+  const guarded = Object.entries(jobs).find(([id, job]) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && safeJob(id, job, jobs)
     && job.steps?.some(step => typeof step.run === "string" && step.run.includes("QUALITY_FILE_LINES")));
   if (guarded) return { id: guarded[0], job: guarded[1] };
   const preferred = jobs.check ? "check" : jobs.ci ? "ci" : jobs.checks ? "checks" : jobs["node-build"] ? "node-build" : null;
-  if (preferred && !safeJob(jobs[preferred])) return null;
+  if (preferred && !safeJob(preferred, jobs[preferred], jobs)) return null;
   const candidates = preferred ? [[preferred, jobs[preferred]] as const] : Object.entries(jobs);
-  const eligible = candidates.filter(([id, job]) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && safeJob(job));
+  const eligible = candidates.filter(([id, job]) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id) && safeJob(id, job, jobs));
   return eligible.length === 1 ? { id: eligible[0]![0], job: eligible[0]![1]! } : null;
 }
 
