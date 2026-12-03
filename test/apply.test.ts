@@ -252,6 +252,7 @@ describe("applyRepo", () => {
         }),
       );
       expect(deploy).toContain("fetch-depth: 0");
+      expect(deploy).toContain("fromJSON(vars.RUNS_ON ||");
     });
   });
 

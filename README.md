@@ -29,9 +29,11 @@ to a JSON array of labels, for example `["self-hosted","Linux","X64"]`.
 The selector job itself always runs on `ubuntu-latest`, so setup does not queue
 waiting for a self-hosted runner just to select a pool. There is no automatic
 fallback: jobs use the configured labels, and wait if that pool is unavailable.
-The selector rejects fork pull requests before work is sent to the selected
-pool. The Claude comment workflow also rejects Dependabot PRs, so its
-secret-backed review job cannot run for them. For private repositories, keep
+`RUNS_ON` must be a non-empty JSON array. The Dokku deployment workflow reads
+the same variable directly. The selector rejects fork pull requests before work
+is sent to the selected pool and allows same-repository Dependabot CI. The
+Claude comment workflow also rejects Dependabot PRs, so its secret-backed
+review job cannot run for them. For private repositories, keep
 GitHub's **Run workflows from fork pull requests** setting disabled
 (`run_workflows_from_fork_pull_requests: false`). This tool does not change
 GitHub settings. Public repositories need a separate runner approval and

@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { renderCiWorkflow, renderClaudeWorkflow, renderDependabot, renderDependencyReviewWorkflow, renderDokkuDeployWorkflow, renderRunnerSelectionWorkflow } from "../src/templates";
 import type { DetectedStack } from "../src/types";
 
@@ -206,7 +210,7 @@ describe("templates", () => {
     expect(workflow).toContain("            *)");
     expect(workflow).toContain("untrusted_pr=true");
     expect(workflow).toContain("RUNS_ON: ${{ vars.RUNS_ON || '[\"ubuntu-latest\"]' }}");
-    expect(workflow).toContain("runs_on=$RUNS_ON");
+    expect(workflow).toContain('runs_on="$(jq -c . <<< "$RUNS_ON")"');
     expect(workflow).toContain("RUNS_ON must be a non-empty JSON array");
     expect(await Bun.file(".github/workflows/runner-selection.yml").text()).toBe(`${workflow.trimEnd()}\n`);
   });
@@ -234,6 +238,17 @@ describe("templates", () => {
     expect(runSelector("push").exitCode).toBe(0);
     expect(runSelector("push", { RUNS_ON: '["self-hosted","Linux","X64"]' }).exitCode).toBe(0);
     expect(runSelector("push", { RUNS_ON: "self-hosted" }).exitCode).toBe(1);
+    const outputPath = join(tmpdir(), `quality-runner-output-${randomUUID()}`);
+    try {
+      const prettyPrinted = runSelector("push", {
+        RUNS_ON: '[\n  "ubuntu-latest"\n]',
+        GITHUB_OUTPUT: outputPath,
+      });
+      expect(prettyPrinted.exitCode).toBe(0);
+      expect(readFileSync(outputPath, "utf8")).toBe('runs_on=["ubuntu-latest"]\n');
+    } finally {
+      rmSync(outputPath, { force: true });
+    }
     expect(runSelector("pull_request").exitCode).toBe(0);
     expect(runSelector("pull_request", { PR_HEAD_REPOSITORY: "attacker/fork" }).exitCode).toBe(1);
     expect(runSelector("pull_request", { PR_AUTHOR: "dependabot[bot]" }).exitCode).toBe(0);

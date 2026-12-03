@@ -331,7 +331,7 @@ jobs:
           esac
 
           if [[ "$untrusted_pr" == "true" ]]; then
-            echo "::error::Event or PR is not allowed by the selected runner policy."
+            echo "::error::Event or PR is not allowed by the selected runner policy." >&2
             exit 1
           fi
 
@@ -339,7 +339,8 @@ jobs:
             echo "::error::RUNS_ON must be a non-empty JSON array of runner labels." >&2
             exit 1
           fi
-          echo "runs_on=$RUNS_ON" >> "$GITHUB_OUTPUT"
+          runs_on="$(jq -c . <<< "$RUNS_ON")"
+          echo "runs_on=$runs_on" >> "$GITHUB_OUTPUT"
 `);
 }
 

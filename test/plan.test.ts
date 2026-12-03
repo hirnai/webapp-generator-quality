@@ -48,6 +48,15 @@ const LEGACY_DEPENDENCY_WORKFLOW = [
   "",
 ].join("\n");
 
+const OLD_MANAGED_RUNNER_SELECTION = [
+  "# Managed by webapp-generator quality. Safe to regenerate.",
+  "name: Reusable runner selection",
+  "jobs:",
+  "  select:",
+  "    runs-on: [self-hosted, Linux, X64]",
+  "",
+].join("\n");
+
 describe("planRepo", () => {
   test("plans the reusable runner selector alongside minimal CI", async () => {
     await withTempRepo(async (repoPath) => {
@@ -62,6 +71,23 @@ describe("planRepo", () => {
       expect(runnerChange?.content).toContain("name: Reusable runner selection");
       expect(report.plannedFileChanges.find((change) => change.path === ".github/workflows/ci.yml")?.content)
         .toContain("uses: ./.github/workflows/runner-selection.yml");
+    });
+  });
+
+  test("plans migration of an existing managed self-hosted-only runner selector", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), { packageManager: "bun@1.3.6", scripts: { test: "bun test" } });
+      await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
+      await writeFile(join(repoPath, ".github", "workflows", "runner-selection.yml"), OLD_MANAGED_RUNNER_SELECTION);
+
+      const report = await planRepo(repoPath, { profile: "minimal", includeContent: true });
+      const runnerChange = report.plannedFileChanges.find(
+        (change) => change.path === ".github/workflows/runner-selection.yml",
+      );
+
+      expect(runnerChange).toMatchObject({ action: "update", status: "planned" });
+      expect(runnerChange?.content).toContain("runs-on: ubuntu-latest");
+      expect(runnerChange?.content).toContain("vars.RUNS_ON");
     });
   });
 
