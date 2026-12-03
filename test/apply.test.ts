@@ -318,6 +318,34 @@ describe("applyRepo", () => {
     });
   });
 
+  test("updates an existing managed Dokku workflow to use RUNS_ON", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      await applyRepo(repoPath, "standard", false, "dokku");
+      const deployPath = join(repoPath, ".github", "workflows", "deploy.yml");
+      const previous = await readFile(deployPath, "utf8");
+      await writeFile(deployPath, previous.replace(
+        "runs-on: ${{ fromJSON(vars.RUNS_ON || '[\"ubuntu-latest\"]') }}",
+        "runs-on: [self-hosted, Linux, X64]",
+      ), "utf8");
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(deployPath, "utf8");
+
+      expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+        path: ".github/workflows/deploy.yml",
+        action: "update",
+        status: "applied",
+      }));
+      expect(deploy).toContain("fromJSON(vars.RUNS_ON ||");
+    });
+  });
+
   test("updates a previously generated Dokku workflow to deploy independently of CI", async () => {
     await withTempRepo(async (repoPath) => {
       await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
