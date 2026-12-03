@@ -22,7 +22,6 @@ describe("templates", () => {
     expect(ci).toContain("uses: ./.github/workflows/runner-selection.yml");
     expect(ci).toContain("name: select-ci-runner");
     expect(ci).toContain("runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on) }}");
-    expect(ci).not.toContain("ubuntu-latest");
     expect(ci).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@latest');
     expect(ci).toContain("run: bun install --frozen-lockfile");
     expect(ci).toContain("run: bun run lint");
@@ -197,18 +196,18 @@ describe("templates", () => {
     expect(workflow).toContain("github.event.comment.author_association == 'COLLABORATOR'");
   });
 
-  test("renders reusable runner selection that rejects forks and uses self-hosted only", async () => {
+  test("runs selector on GitHub-hosted and uses owner-selected runner labels", async () => {
     const workflow = renderRunnerSelectionWorkflow();
 
     expect(workflow).toContain("on:\n  workflow_call:");
-    expect(workflow).toContain("runs-on: [self-hosted, Linux, X64]");
-    expect(workflow).toContain("Event or PR is not allowed to run on self-hosted runners.");
+    expect(workflow).toContain("runs-on: ubuntu-latest");
+    expect(workflow).toContain("Event or PR is not allowed by the selected runner policy.");
     expect(workflow.match(/^\s*PR_AUTHOR:/gm)).toHaveLength(1);
     expect(workflow).toContain("            *)");
     expect(workflow).toContain("untrusted_pr=true");
-    expect(workflow).toContain("Self-hosted");
-    expect(workflow).toContain("runs_on=[\"self-hosted\",\"Linux\",\"X64\"]");
-    expect(workflow).not.toContain("ubuntu-latest");
+    expect(workflow).toContain("RUNS_ON: ${{ vars.RUNS_ON || '[\"ubuntu-latest\"]' }}");
+    expect(workflow).toContain("runs_on=$RUNS_ON");
+    expect(workflow).toContain("RUNS_ON must be a non-empty JSON array");
     expect(await Bun.file(".github/workflows/runner-selection.yml").text()).toBe(`${workflow.trimEnd()}\n`);
   });
 
@@ -223,6 +222,7 @@ describe("templates", () => {
         env: {
           ...process.env,
           EVENT_NAME: eventName,
+          RUNS_ON: '["ubuntu-latest"]',
           GITHUB_REPOSITORY: "hirnai/example",
           GITHUB_OUTPUT: "/dev/null",
           PR_HEAD_REPOSITORY: "hirnai/example",
@@ -232,6 +232,8 @@ describe("templates", () => {
       });
 
     expect(runSelector("push").exitCode).toBe(0);
+    expect(runSelector("push", { RUNS_ON: '["self-hosted","Linux","X64"]' }).exitCode).toBe(0);
+    expect(runSelector("push", { RUNS_ON: "self-hosted" }).exitCode).toBe(1);
     expect(runSelector("pull_request").exitCode).toBe(0);
     expect(runSelector("pull_request", { PR_HEAD_REPOSITORY: "attacker/fork" }).exitCode).toBe(1);
     expect(runSelector("pull_request", { PR_AUTHOR: "dependabot[bot]" }).exitCode).toBe(0);
@@ -247,6 +249,7 @@ describe("templates", () => {
 
     expect(workflow).toContain("name: Deploy");
     expect(workflow).toContain("name: Deploy to Dokku");
+    expect(workflow).toContain("runs-on: ${{ fromJSON(vars.RUNS_ON || '[\"ubuntu-latest\"]') }}");
     expect(workflow).toContain("  push:");
     expect(workflow).not.toContain("pull_request:");
     expect(workflow).not.toContain("pull_request_target:");
