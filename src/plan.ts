@@ -48,6 +48,8 @@ const MINIMAL_FILES: DesiredFile[] = [
     title: "Reusable GitHub Actions runner selection workflow",
     checkId: "runner_selection_workflow",
     render: renderRunnerSelectionWorkflow,
+    drift: runnerSelectionWorkflowDrift,
+    repair: (content) => isManagedWorkflow(content) ? renderRunnerSelectionWorkflow() : null,
   },
   {
     path: ".github/workflows/ci.yml",
@@ -116,6 +118,13 @@ const STANDARD_FILES: DesiredFile[] = [
 
 function dependencyAuditWorkflowDrift(content: string): string | null {
   return managedAuditPolicyDrift(content);
+}
+
+function runnerSelectionWorkflowDrift(content: string): string | null {
+  if (!isManagedWorkflow(content)) return null;
+  return content === renderRunnerSelectionWorkflow()
+    ? null
+    : "The managed runner selector must use the repository's RUNS_ON setting and GitHub-hosted selector job.";
 }
 
 const EDITORCONFIG_FILE: DesiredFile = {
@@ -496,6 +505,7 @@ function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack, stri
   }
   if (!/fetch-depth:\s*0/m.test(content)) issues.push("full git history checkout");
   if (!/DOKKU_HOST:/m.test(content)) issues.push("`DOKKU_HOST` configuration");
+  if (!content.includes("fromJSON(vars.RUNS_ON ||")) issues.push("repository-selected `RUNS_ON` runner labels");
   if (!/DOKKU_APP:/m.test(content)) issues.push("`DOKKU_APP` configuration");
   if (!/DOKKU_USER:/m.test(content)) issues.push("optional `DOKKU_USER` default");
   if (!/DOKKU_HOST_KEY:/m.test(content)) issues.push("`DOKKU_HOST_KEY` trust configuration");

@@ -5,19 +5,20 @@ on:
   workflow_call:
     outputs:
       runs_on:
-        description: Self-hosted runner labels for the selected runs-on value.
+        description: Runner labels selected by the repository's RUNS_ON variable.
         value: ${{ jobs.select.outputs.runs_on }}
 
 jobs:
   select:
     name: select-runner
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     outputs:
       runs_on: ${{ steps.select.outputs.runs_on }}
     steps:
       - name: Reject untrusted pull request code
         id: select
         env:
+          RUNS_ON: ${{ vars.RUNS_ON || '["ubuntu-latest"]' }}
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -63,8 +64,13 @@ jobs:
           esac
 
           if [[ "$untrusted_pr" == "true" ]]; then
-            echo "::error::Event or PR is not allowed to run on self-hosted runners."
+            echo "::error::Event or PR is not allowed by the selected runner policy." >&2
             exit 1
           fi
 
-          echo 'runs_on=["self-hosted","Linux","X64"]' >> "$GITHUB_OUTPUT"
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length > 0)' <<< "$RUNS_ON" >/dev/null; then
+            echo "::error::RUNS_ON must be a non-empty JSON array of runner labels." >&2
+            exit 1
+          fi
+          runs_on="$(jq -c . <<< "$RUNS_ON")"
+          echo "runs_on=$runs_on" >> "$GITHUB_OUTPUT"
