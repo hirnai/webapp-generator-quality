@@ -49,9 +49,28 @@ describe("language-neutral existing CI inspection", () => {
       const ciChange = fallback.plannedFileChanges.find(change => change.path.endsWith("ci.yml"));
       expect(ciChange).toMatchObject({ action: "manual", status: "skipped" });
       expect(ciChange?.details).toContain("repository's native build and test commands");
+      expect(ciChange?.details).not.toContain("existing project CI was detected");
       expect(ciChange?.content).toBeUndefined();
       expect(fallback.plannedFileChanges.some(change => change.content?.includes("bun install"))).toBe(false);
+      expect(fallback.checks.find(check => check.id === "ci_workflow")).toMatchObject({
+        status: "warning",
+        details: "No JavaScript package manager is available to generate this workflow. Add the repository's native build and test commands manually.",
+      });
       expect((await inspectRepo(emptyRepo)).checks.find(check => check.id === "ci_scripts")?.status).toBe("warning");
+    });
+  });
+
+  test("does not claim no project CI exists when another native workflow is present", async () => {
+    await withTempRepo(async repo => {
+      await mkdir(join(repo, ".github/workflows"), { recursive: true });
+      const nativeWorkflowPath = join(repo, ".github/workflows/build.yml");
+      await writeFile(nativeWorkflowPath, workflow("cargo test --workspace"));
+
+      const report = await planRepo(repo, { profile: "minimal", includeContent: true });
+      const ciChange = report.plannedFileChanges.find(change => change.path.endsWith("ci.yml"));
+
+      expect(ciChange).toBeUndefined();
+      expect(await readFile(nativeWorkflowPath, "utf8")).toBe(workflow("cargo test --workspace"));
     });
   });
 

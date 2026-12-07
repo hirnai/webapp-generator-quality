@@ -257,6 +257,19 @@ async function checksForFiles(
     && checks.some(check => check.id === "ci_workflow" && check.status === "pass")
     && await hasProjectCiSteps(repoPath);
 
+  const nativeCiNeedsManualWorkflow = !detected.hasPackageJson && detected.packageManager === "unknown"
+    && !detected.packageManagerVersionError
+    && await readText(repoFile(repoPath, "package.json")) === null
+    && checks.some(check => check.id === "ci_workflow" && check.status === "missing");
+
+  if (nativeCiNeedsManualWorkflow) {
+    const ci = checks.find(check => check.id === "ci_workflow");
+    if (ci) {
+      ci.status = "warning";
+      ci.details = "No JavaScript package manager is available to generate this workflow. Add the repository's native build and test commands manually.";
+    }
+  }
+
   if (existingNativeCi) {
     const audit = checks.find(check => check.id === "dependency_review");
     if (audit?.status === "missing") {
@@ -362,7 +375,7 @@ async function planFileChanges(
         path: file.path,
         action: "manual",
         status: "skipped",
-        details: "No JavaScript package manager or existing project CI was detected. Add a workflow with the repository's native build and test commands instead of generating Bun commands.",
+        details: "No JavaScript package manager is available to generate this workflow. Add the repository's native build and test commands manually instead of generating Bun commands.",
       });
       continue;
     }
