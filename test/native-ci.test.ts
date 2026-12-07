@@ -46,7 +46,11 @@ describe("language-neutral existing CI inspection", () => {
       const emptyRepo = join(repo, "empty");
       await mkdir(join(emptyRepo, ".github/workflows"), { recursive: true });
       const fallback = await planRepo(emptyRepo, { profile: "minimal", includeContent: true });
-      await writeFile(join(emptyRepo, ".github/workflows/ci.yml"), fallback.plannedFileChanges.find(change => change.path.endsWith("ci.yml"))!.content!);
+      const ciChange = fallback.plannedFileChanges.find(change => change.path.endsWith("ci.yml"));
+      expect(ciChange).toMatchObject({ action: "manual", status: "skipped" });
+      expect(ciChange?.details).toContain("repository's native build and test commands");
+      expect(ciChange?.content).toBeUndefined();
+      expect(fallback.plannedFileChanges.some(change => change.content?.includes("bun install"))).toBe(false);
       expect((await inspectRepo(emptyRepo)).checks.find(check => check.id === "ci_scripts")?.status).toBe("warning");
     });
   });

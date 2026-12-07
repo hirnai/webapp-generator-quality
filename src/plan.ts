@@ -356,6 +356,16 @@ async function planFileChanges(
         ? " The existing managed dependency-review-action workflow remains until the package-manager prerequisite is fixed."
         : " The existing custom dependency-review-action workflow is preserved and must be migrated manually."
       : "";
+    if (file.checkId === "ci_workflow" && !fileExists
+      && detected.packageManager === "unknown" && !detected.hasPackageJson) {
+      changes.push({
+        path: file.path,
+        action: "manual",
+        status: "skipped",
+        details: "No JavaScript package manager or existing project CI was detected. Add a workflow with the repository's native build and test commands instead of generating Bun commands.",
+      });
+      continue;
+    }
     if (file.checkId === "ci_workflow" && detected.packageManagerVersionError) {
       changes.push({
         path: file.path,
