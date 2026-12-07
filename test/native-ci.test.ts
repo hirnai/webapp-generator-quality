@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { inspectRepo, planRepo } from "../src/plan";
+import { applyRepo } from "../src/apply";
 import { repairCodeQualityWorkflow } from "../src/code-quality-workflow";
 import { withTempRepo, writeJson } from "./helpers";
 
@@ -56,6 +57,7 @@ describe("language-neutral existing CI inspection", () => {
         status: "warning",
         details: "No JavaScript package manager is available to generate this workflow. Add the repository's native build and test commands manually.",
       });
+      // With no workflow to inspect, ci_scripts must remain a warning.
       expect((await inspectRepo(emptyRepo)).checks.find(check => check.id === "ci_scripts")?.status).toBe("warning");
     });
   });
@@ -70,7 +72,21 @@ describe("language-neutral existing CI inspection", () => {
       const ciChange = report.plannedFileChanges.find(change => change.path.endsWith("ci.yml"));
 
       expect(ciChange).toBeUndefined();
+      const ciCheck = report.checks.find(check => check.id === "ci_workflow");
+      expect(ciCheck?.details).not.toContain("No JavaScript package manager is available");
+      expect(ciCheck?.details).not.toContain("is missing and can be created safely");
       expect(await readFile(nativeWorkflowPath, "utf8")).toBe(workflow("cargo test --workspace"));
+    });
+  });
+
+  test("keeps manual native CI actions skipped during apply", async () => {
+    await withTempRepo(async repo => {
+      const report = await applyRepo(repo, "minimal", false);
+      const ciChange = report.appliedFileChanges.find(change => change.path.endsWith("ci.yml"));
+
+      expect(ciChange).toMatchObject({ action: "manual", status: "skipped" });
+      expect(ciChange?.content).toBeUndefined();
+      expect(await readFile(join(repo, ".github/workflows/ci.yml"), "utf8").catch(() => null)).toBeNull();
     });
   });
 

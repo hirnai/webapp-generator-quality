@@ -73,6 +73,10 @@ const MINIMAL_FILES: DesiredFile[] = [
   },
 ];
 
+const isNativeWithoutJsPackageManager = async (repoPath: string, detected: DetectedStack): Promise<boolean> =>
+  !detected.hasPackageJson && detected.packageManager === "unknown" && !detected.packageManagerVersionError
+    && await readText(repoFile(repoPath, "package.json")) === null;
+
 const STANDARD_FILES: DesiredFile[] = [
   ...MINIMAL_FILES,
   {
@@ -251,15 +255,12 @@ async function checksForFiles(
     });
   }
 
-  const existingNativeCi = !detected.hasPackageJson && detected.packageManager === "unknown"
-    && !detected.packageManagerVersionError
-    && await readText(repoFile(repoPath, "package.json")) === null
+  const nativeWithoutJsPackageManager = await isNativeWithoutJsPackageManager(repoPath, detected);
+  const existingNativeCi = nativeWithoutJsPackageManager
     && checks.some(check => check.id === "ci_workflow" && check.status === "pass")
     && await hasProjectCiSteps(repoPath);
 
-  const nativeCiNeedsManualWorkflow = !detected.hasPackageJson && detected.packageManager === "unknown"
-    && !detected.packageManagerVersionError
-    && await readText(repoFile(repoPath, "package.json")) === null
+  const nativeCiNeedsManualWorkflow = nativeWithoutJsPackageManager
     && checks.some(check => check.id === "ci_workflow" && check.status === "missing");
 
   if (nativeCiNeedsManualWorkflow) {
@@ -369,8 +370,7 @@ async function planFileChanges(
         ? " The existing managed dependency-review-action workflow remains until the package-manager prerequisite is fixed."
         : " The existing custom dependency-review-action workflow is preserved and must be migrated manually."
       : "";
-    if (file.checkId === "ci_workflow" && !fileExists
-      && detected.packageManager === "unknown" && !detected.hasPackageJson) {
+    if (file.checkId === "ci_workflow" && !fileExists && await isNativeWithoutJsPackageManager(repoPath, detected)) {
       changes.push({
         path: file.path,
         action: "manual",
