@@ -158,6 +158,8 @@ jobs:
           go-version: '1.25.1'
 
       - name: Install dependencies
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache-${{ github.repository_id }}-${{ github.run_id }}-${{ github.job }}
         run: bun install --frozen-lockfile
       - name: Typecheck
         run: bunx tsc --noEmit
