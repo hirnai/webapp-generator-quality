@@ -112,8 +112,8 @@ describe("templates", () => {
   });
 
   test("pins a supported Bun version for dependency auditing", () => {
-    const workflow = renderDependencyReviewWorkflow({ ...baseDetected, packageManagerVersion: "1.3.6" });
-    expect(workflow).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@1.3.6');
+    const workflow = renderDependencyReviewWorkflow({ ...baseDetected, packageManagerVersion: "1.4.5" });
+    expect(workflow).toContain('npm install --prefix "$RUNNER_TEMP/bun" --no-save bun@1.4.5');
   });
 
   test("rejects Bun versions without audit severity filtering", () => {
