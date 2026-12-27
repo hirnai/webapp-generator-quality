@@ -190,7 +190,7 @@ describe("applyRepo", () => {
       expect(deploy).toContain("DOKKU_APP");
       expect(deploy).toContain("DOKKU_HOST_KEY");
       expect(deploy).toContain("DOKKU_SSH_PRIVATE_KEY");
-      expect(deploy).toContain("git push --force dokku HEAD:master");
+      expect(deploy).toContain("git:from-image");
     });
   });
 
@@ -242,6 +242,7 @@ describe("applyRepo", () => {
         expect.objectContaining({
           id: "deploy_workflow_dokku",
           status: "warning",
+          details: expect.stringContaining("digest verification"),
         }),
       );
       expect(report.appliedFileChanges).toContainEqual(

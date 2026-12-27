@@ -131,10 +131,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build:
+    runs-on: \${{ fromJSON(vars.RUNS_ON || '["ubuntu-latest"]') }}
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: \${{ steps.meta.outputs.image }}
+      digest: \${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: \${{ github.event.inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Identify image and commit
+        id: meta
+        env:
+          IMAGE: \${{ vars.DOKKU_IMAGE }}
+        run: |
+          image="\${IMAGE:-ghcr.io/\${GITHUB_REPOSITORY,,}}"
+          [[ "$image" =~ ^ghcr[.]io/[a-z0-9._/-]+$ ]] || { echo "::error::Expected an untagged GHCR image name"; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tag=$image:sha-$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: \${{ github.actor }}
+          password: \${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish image
+        id: publish
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: \${{ vars.DOKKU_DOCKERFILE || 'Dockerfile' }}
+          tags: \${{ steps.meta.outputs.tag }}
+          push: true
+
   deploy:
+    needs: build
+    permissions:
+      contents: read
     name: Deploy to Dokku
     runs-on: \${{ fromJSON(vars.RUNS_ON || '["ubuntu-latest"]') }}
     env:
+      IMAGE: \${{ needs.build.outputs.image }}
+      DIGEST: \${{ needs.build.outputs.digest }}
       DOKKU_HOST: \${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}
       DOKKU_APP: \${{ vars.DOKKU_APP || secrets.DOKKU_APP }}
       DOKKU_USER: \${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}
@@ -216,9 +260,16 @@ jobs:
 
       - name: Deploy to Dokku
         run: |
-          git remote add dokku "$DOKKU_USER@$DOKKU_HOST:$DOKKU_APP"
-          # GitHub main is the source of truth; Dokku app git history is deployment state.
-          GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts" git push --force dokku HEAD:master
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Invalid published digest"; exit 1; }
+          ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts "$DOKKU_USER@$DOKKU_HOST" git:from-image "$DOKKU_APP" "$IMAGE@$DIGEST"
+
+      - name: Verify deployed image digest
+        run: |
+          actual="$(ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts "$DOKKU_USER@$DOKKU_HOST" git:report "$DOKKU_APP" --git-source-image)"
+          if [ "$actual" != "$IMAGE@$DIGEST" ]; then
+            echo "::error::Dokku source image does not match $IMAGE@$DIGEST" >&2
+            exit 1
+          fi
 `);
 }
 

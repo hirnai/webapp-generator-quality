@@ -284,7 +284,7 @@ describe("templates", () => {
     expect(workflow).toContain("Verify Dokku host key");
     expect(workflow).toContain("does not match the pinned DOKKU_HOST_KEY");
     expect(workflow).toContain("StrictHostKeyChecking=yes");
-    expect(workflow).toContain("git push --force dokku HEAD:master");
+    expect(workflow).not.toMatch(/git remote add|git push|ps:rebuild/);
   });
 
   test("deploys automatically from pushes to the default branch", () => {

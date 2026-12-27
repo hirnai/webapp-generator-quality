@@ -55,7 +55,7 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
       checks.push({ id: name.toLowerCase(), title: name, status: present ? "pass" : "warning", details: opaque
         ? `${name} exists as a GitHub secret, but its value cannot be compared with the selected target. Store it as a variable to verify the pinned host key.`
         : present ? (trust ? `${name} pinned SSH host key is configured.` : `${name} is configured.`)
-          : (trust ? `${name} is missing or differs from the selected pinned SSH host key; deployment fails before git push.` : `${name} is missing or differs from the selected deployment target.`) });
+          : (trust ? `${name} is missing or differs from the selected pinned SSH host key; deployment fails before git:from-image.` : `${name} is missing or differs from the selected deployment target.`) });
     }
     const hasKey = secrets.some(secret => secret.name === "DOKKU_SSH_PRIVATE_KEY");
     checks.push({ id: "dokku_ssh_key", title: "Dokku SSH key", status: hasKey ? "pass" : "missing", details: hasKey ? "SSH secret is configured." : "SSH secret is missing." });

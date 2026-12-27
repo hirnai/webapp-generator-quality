@@ -28,6 +28,7 @@ test("deployment setup refuses to replace a custom workflow", async () => {
 
 test("inspection requires both a valid workflow and GitHub deployment settings", async () => {
   await withTempRepo(async repo => {
+    await writeFile(join(repo, "Dockerfile"), "FROM scratch");
     const github = (args: string[]) => args[0] === "repo" ? { nameWithOwner: "acme/app" }
       : args[1]!.endsWith("/variables") ? [{ variables: ["DOKKU_HOST", "DOKKU_APP", "DOKKU_HOST_KEY", "DOKKU_USER"].map(name => ({ name, value: process.env[name] || "configured" })) }]
       : [{ secrets: [{ name: "DOKKU_SSH_PRIVATE_KEY" }] }];
@@ -68,6 +69,7 @@ test("deployment dry run leaves the workflow absent", async () => {
 
 test("inspection discovers inherited organization targets and the default Dokku user", async () => {
   await withTempRepo(async repo => {
+    await writeFile(join(repo, "Dockerfile"), "FROM scratch");
     await deploymentReport(repo, "apply");
     const github = (args: string[]) => {
       if (args[0] === "repo") return { nameWithOwner: "acme/app" };
@@ -87,6 +89,7 @@ test("secret-backed targets are discovered and explicit comparisons explain the 
   delete process.env.DOKKU_APP;
   try {
     await withTempRepo(async repo => {
+    await writeFile(join(repo, "Dockerfile"), "FROM scratch");
       await deploymentReport(repo, "apply");
       const github = (args: string[]) => args[0] === "repo" ? { nameWithOwner: "acme/app" }
         : args[1]!.endsWith("variables") ? [{ variables: [] }]
@@ -105,6 +108,7 @@ test("secret-backed targets are discovered and explicit comparisons explain the 
 
 test("a complete repository setup does not require organization access for the default user", async () => {
   await withTempRepo(async repo => {
+    await writeFile(join(repo, "Dockerfile"), "FROM scratch");
     await deploymentReport(repo, "apply");
     const github = (args: string[]) => {
       if (args[0] === "repo") return { nameWithOwner: "acme/app" };
@@ -127,5 +131,18 @@ test("legacy inspection treats organization HTTP 404 stderr as no inherited sett
     const report = await deploymentReport(repo, "inspect", false, github);
     expect(report.status).toBe("needs-attention");
     expect(report.checks.some(check => check.id === "github_access")).toBe(false);
+  });
+});
+
+test("image workflow is stable and plans explain missing build prerequisites", async () => {
+  await withTempRepo(async repo => {
+    await deploymentReport(repo, "apply");
+    const plan = await deploymentReport(repo, "plan");
+    expect(plan.checks.find(check => check.id === "deploy_workflow_dokku")?.status).toBe("pass");
+    const check = plan.checks.find(check => check.id === "dokku_image");
+    expect(check?.status).toBe("warning");
+    for (const detail of ["No Dockerfile", "DOKKU_IMAGE", "DOKKU_DOCKERFILE", "registry:login", "packages: write", "0.25+"]) {
+      expect(check?.details).toContain(detail);
+    }
   });
 });

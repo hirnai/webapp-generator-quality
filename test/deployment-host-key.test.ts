@@ -133,3 +133,32 @@ describe("generated Dokku host key verification", () => {
     expect(result.stderr).toContain("Could not retrieve an SSH host key");
   });
 });
+
+test("only the build job can publish the checked-out image to GHCR", () => {
+  const yaml = renderDokkuDeployWorkflow(detected);
+  const { jobs, permissions } = parse(yaml);
+  expect(permissions).toEqual({ contents: "read" });
+  expect(jobs.build.permissions).toEqual({ contents: "read", packages: "write" });
+  expect(jobs.deploy.permissions).toEqual({ contents: "read" });
+  expect(jobs.deploy.needs).toBe("build");
+  expect(jobs.build.outputs.digest).toBe("${{ steps.publish.outputs.digest }}");
+  expect(jobs.build["runs-on"]).toBe(jobs.deploy["runs-on"]);
+  for (const fragment of ["ghcr.io/${GITHUB_REPOSITORY,,}", "vars.DOKKU_IMAGE", "vars.DOKKU_DOCKERFILE",
+    "secrets.GITHUB_TOKEN", "sha-$(git rev-parse HEAD)", "docker/build-push-action", "push: true",
+    'git:from-image "$DOKKU_APP" "$IMAGE@$DIGEST"', "git:report", "--git-source-image"]) {
+    expect(yaml).toContain(fragment);
+  }
+});
+
+test("verification rejects another image or digest and failed reports", () => {
+  const run = deployStep("Verify deployed image digest").run!;
+  const image = "ghcr.io/example/app";
+  const digest = "sha256:" + "a".repeat(64);
+  const verify = (report: string, status = 0) => spawnSync("bash", ["-ec",
+    'ssh() { echo "$REPORT"; return "$STATUS"; }\n' + run,
+  ], { env: { IMAGE: image, DIGEST: digest, REPORT: report, STATUS: String(status) } }).status;
+  expect(verify(image + "@" + digest)).toBe(0);
+  expect(verify(image + "@sha256:" + "b".repeat(64))).toBe(1);
+  expect(verify(image + "-other@" + digest)).toBe(1);
+  expect(verify(image + "@" + digest, 2)).toBe(2);
+});

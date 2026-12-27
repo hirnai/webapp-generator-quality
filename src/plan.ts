@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { managedAuditPolicyDrift } from "./dependency-audit-policy";
 import { hasProjectCiSteps } from "./project-ci";
 import { resolveProjectCiPath } from "./project-ci-path";
@@ -207,7 +208,7 @@ export async function planRepo(repoPath: string, options: PlanOptions): Promise<
     repoPath: resolvedRepo,
     detected,
     selectedProfile: options.profile,
-    checks: options.deploymentOnly ? checks.filter(check => check.id === "deploy_workflow_dokku") : checks,
+    checks: options.deploymentOnly ? checks.filter(check => check.id === "deploy_workflow_dokku" || check.id === "dokku_image") : checks,
     plannedFileChanges: options.includeContent === false
       ? plannedFileChanges.map(({ content, previousContent, ...change }) => change)
       : options.includePreviousContent
@@ -308,6 +309,16 @@ async function checksForFiles(
   });
 
   if (deployTarget) {
+    checks.push({
+      id: "dokku_image",
+      title: "Dokku image prerequisites",
+      status: detected.hasDockerfile ? "pass" : "warning",
+      details: [
+        detected.hasDockerfile ? "Dockerfile detected." : "No Dockerfile detected at the repository root. Add one or set DOKKU_DOCKERFILE.",
+        "Optional repository variables DOKKU_DOCKERFILE (default Dockerfile) and DOKKU_IMAGE (default lowercase ghcr.io/owner/repo) override the build inputs.",
+        "Allow packages: write for the build job. Configure a per-app GHCR read credential with registry:login on Dokku 0.25+ (git:from-image requires 0.24+).",
+      ].join(" "),
+    });
     checks.push({
       id: "deploy_config_dokku",
       title: "Dokku deployment configuration",
@@ -516,33 +527,17 @@ function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack, stri
   const issues: string[] = [];
   if (!hasDefaultBranchPushTrigger(content, detected.defaultBranch)) issues.push("default-branch push trigger");
   if (/^  workflow_run:/m.test(content)) issues.push("absence of workflow completion trigger");
-  const shellBranch = `'${detected.defaultBranch.replace(/'/g, "'\\''")}'`;
-  if (!new RegExp(`^\\s*branch=${escapeRegExp(shellBranch)}\\s*$`, "m").test(content)) {
-    issues.push("freshness-check branch");
+  // Compare parsed job definitions so permission scope and step order matter,
+  // while comments, mapping order and YAML quoting do not.
+  const managedSettings = (yaml: string) => {
+    const document = parseDocument(yaml);
+    if (document.errors.length) return null;
+    const { permissions, concurrency, jobs, on } = document.toJS() ?? {};
+    return { permissions, concurrency, jobs, dispatch: on?.workflow_dispatch };
+  };
+  if (!isDeepStrictEqual(managedSettings(content), managedSettings(renderDokkuDeployWorkflow(detected)))) {
+    issues.push("managed GHCR image build, Dokku git:from-image deployment and digest verification");
   }
-  if (!/if: github\.event_name == 'push'/m.test(content)
-    || !/candidate_sha="\$\{\{ github\.sha \}\}"/m.test(content)
-    || !/git ls-remote origin ["']refs\/heads\/\$branch["']/m.test(content)
-    || !/if \[ ["']\$candidate_sha["'] != ["']\$current_sha["'] \]; then/m.test(content)) {
-    issues.push("current-head check");
-  }
-  if (!/fetch-depth:\s*0/m.test(content)) issues.push("full git history checkout");
-  if (!/DOKKU_HOST:/m.test(content)) issues.push("`DOKKU_HOST` configuration");
-  if (!content.includes("fromJSON(vars.RUNS_ON ||")) issues.push("repository-selected `RUNS_ON` runner labels");
-  if (!/DOKKU_APP:/m.test(content)) issues.push("`DOKKU_APP` configuration");
-  if (!/DOKKU_USER:/m.test(content)) issues.push("optional `DOKKU_USER` default");
-  if (!/DOKKU_HOST_KEY:/m.test(content)) issues.push("`DOKKU_HOST_KEY` trust configuration");
-  if (!/secrets\.DOKKU_SSH_PRIVATE_KEY/m.test(content)) issues.push("`DOKKU_SSH_PRIVATE_KEY` secret usage");
-  if (!/printf '%s\\n' "\$DOKKU_SSH_PRIVATE_KEY"/m.test(content)) issues.push("environment-only SSH key handling");
-  if (!/Verify Dokku host key/m.test(content)
-    || !/does not match the pinned DOKKU_HOST_KEY/m.test(content)) {
-    issues.push("pinned Dokku host key verification");
-  }
-  if (!/StrictHostKeyChecking=yes/m.test(content)) issues.push("strict SSH host key checking");
-  if (/ssh-keyscan -H "\$DOKKU_HOST" >> ~\/\.ssh\/known_hosts/m.test(content)) {
-    issues.push("removal of unauthenticated ssh-keyscan trust");
-  }
-  if (!/git push --force dokku HEAD:master/m.test(content)) issues.push("Dokku deploy push");
 
   return issues.length
     ? `.github/workflows/deploy.yml is missing ${issues.join(", ")}.`
@@ -564,10 +559,6 @@ function hasDefaultBranchPushTrigger(content: string, defaultBranch: string): bo
     ? branches.value === defaultBranch
     : isSeq(branches) && branches.items.length === 1
       && isScalar(branches.items[0]) && branches.items[0].value === defaultBranch;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export function repairClaudeWorkflow(content: string): string | null {
@@ -716,7 +707,7 @@ function manualActionsForDeployTarget(deployTarget: DeployTarget | undefined): M
     {
       id: "dokku_ssh_private_key",
       title: "Configure DOKKU_SSH_PRIVATE_KEY",
-      details: "Set repository secret DOKKU_SSH_PRIVATE_KEY to a private key authorized for Dokku git deploys.",
+      details: "Set repository secret DOKKU_SSH_PRIVATE_KEY to a private key authorized for Dokku git:from-image and git:report.",
     },
     {
       id: "dokku_user",
