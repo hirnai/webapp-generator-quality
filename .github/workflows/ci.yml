@@ -14,9 +14,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  select_runner:
+    name: select-ci-runner
+    uses: ./.github/workflows/runner-selection.yml
+    secrets:
+      RUNNER_READ_TOKEN: ${{ secrets.RUNNER_READ_TOKEN }}
+
   check:
     name: check
-    runs-on: [self-hosted, Linux, X64]
+    needs: select_runner
+    runs-on: ${{ fromJSON(needs.select_runner.outputs.runs_on) }}
 
     steps:
       - name: Checkout

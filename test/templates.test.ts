@@ -222,10 +222,16 @@ describe("templates", () => {
     };
     const script = parsed.jobs.select.steps[0]!.run;
     const runSelector = (eventName: string, extraEnv: Record<string, string> = {}) =>
-      Bun.spawnSync(["bash", "-e", "-o", "pipefail", "-c", script], {
+      Bun.spawnSync(["bash", "-e", "-o", "pipefail", "-c", 'gh() { echo "$INVENTORY"; return "$API_STATUS"; }\n' + script], {
         env: {
           ...process.env,
           EVENT_NAME: eventName,
+          API_STATUS: "0",
+          INVENTORY: JSON.stringify({ runners: [
+            { status: "offline", labels: [{ name: "gpu" }] },
+            { status: "online", busy: true, labels: ["self-hosted", "linux", "x64"].map(name => ({ name })) },
+            { status: "online", labels: [{ name: "arm64" }] },
+          ] }),
           RUNS_ON: '["ubuntu-latest"]',
           GITHUB_REPOSITORY: "hirnai/example",
           GITHUB_OUTPUT: "/dev/null",
@@ -235,7 +241,15 @@ describe("templates", () => {
         },
       });
 
-    expect(runSelector("push").exitCode).toBe(0);
+    expect(runSelector("push", { API_STATUS: "1" }).exitCode).toBe(0);
+    for (const labels of [["gpu"], ["linux", "arm64"], ["missing"]]) {
+      const result = runSelector("push", { RUNS_ON: JSON.stringify(labels) });
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain("No online runner matches all RUNS_ON labels " + JSON.stringify(labels));
+    }
+    const denied = runSelector("push", { RUNS_ON: '["gpu"]', API_STATUS: "1" });
+    expect(denied.exitCode).toBe(1);
+    expect(denied.stderr.toString()).toContain("RUNNER_READ_TOKEN");
     expect(runSelector("push", { RUNS_ON: '["self-hosted","Linux","X64"]' }).exitCode).toBe(0);
     expect(runSelector("push", { RUNS_ON: "self-hosted" }).exitCode).toBe(1);
     const outputPath = join(tmpdir(), `quality-runner-output-${randomUUID()}`);
