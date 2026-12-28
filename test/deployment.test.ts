@@ -141,8 +141,12 @@ test("image workflow is stable and plans explain missing build prerequisites", a
     expect(plan.checks.find(check => check.id === "deploy_workflow_dokku")?.status).toBe("pass");
     const check = plan.checks.find(check => check.id === "dokku_image");
     expect(check?.status).toBe("warning");
-    for (const detail of ["No Dockerfile", "DOKKU_IMAGE", "DOKKU_DOCKERFILE", "registry:login", "packages: write", "0.25+"]) {
+    for (const detail of ["No Dockerfile", "DOKKU_IMAGE", "DOKKU_DOCKERFILE", "registry:login", "read:packages", "packages: write", "0.24+", "0.25+"]) {
       expect(check?.details).toContain(detail);
     }
+    const github = (args: string[]) => args[0] === "repo" ? { nameWithOwner: "acme/app" }
+      : args[1]!.endsWith("variables") ? [{ variables: [] }] : [{ secrets: [] }];
+    const inspection = await deploymentReport(repo, "inspect", false, github);
+    expect(inspection.checks.find(candidate => candidate.id === "dokku_image")?.status).toBe("warning");
   });
 });

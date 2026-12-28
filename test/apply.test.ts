@@ -349,6 +349,33 @@ describe("applyRepo", () => {
     });
   });
 
+  test("removes an extra trigger from a managed Dokku workflow", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      await applyRepo(repoPath, "standard", false, "dokku");
+      const deployPath = join(repoPath, ".github", "workflows", "deploy.yml");
+      const previous = await readFile(deployPath, "utf8");
+      await writeFile(deployPath, previous.replace("on:\n  push:", "on:\n  pull_request:\n  push:"), "utf8");
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(deployPath, "utf8");
+
+      expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+        path: ".github/workflows/deploy.yml",
+        action: "update",
+        status: "applied",
+      }));
+      expect(deploy).not.toContain("pull_request:");
+      expect(deploy).toContain("  push:");
+      expect(deploy).toContain("workflow_dispatch:");
+    });
+  });
+
   test("updates a previously generated Dokku workflow to deploy independently of CI", async () => {
     await withTempRepo(async (repoPath) => {
       await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });

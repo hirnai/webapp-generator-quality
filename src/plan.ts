@@ -316,14 +316,14 @@ async function checksForFiles(
       details: [
         detected.hasDockerfile ? "Dockerfile detected." : "No Dockerfile detected at the repository root. Add one or set DOKKU_DOCKERFILE.",
         "Optional repository variables DOKKU_DOCKERFILE (default Dockerfile) and DOKKU_IMAGE (default lowercase ghcr.io/owner/repo) override the build inputs.",
-        "Allow packages: write for the build job. Configure a per-app GHCR read credential with registry:login on Dokku 0.25+ (git:from-image requires 0.24+).",
+        "Allow packages: write for the build job. Configure a per-app GHCR read credential with read:packages and registry:login on Dokku 0.25+ (git:from-image requires 0.24+).",
       ].join(" "),
     });
     checks.push({
       id: "deploy_config_dokku",
       title: "Dokku deployment configuration",
       status: "manual",
-      details: "Configure DOKKU_HOST and DOKKU_APP as repository variables or secrets, DOKKU_HOST_KEY as a repository variable or secret with the pinned SSH host key, DOKKU_SSH_PRIVATE_KEY as a repository secret, and optionally DOKKU_USER.",
+      details: "Configure DOKKU_HOST and DOKKU_APP as repository variables or secrets, DOKKU_HOST_KEY as a repository variable or secret with the pinned SSH host key, DOKKU_SSH_PRIVATE_KEY as a repository secret, and optionally DOKKU_USER. Optionally set DOKKU_IMAGE and DOKKU_DOCKERFILE to override the GHCR image name and Dockerfile path.",
     });
   } else {
     checks.push({
@@ -478,7 +478,7 @@ async function planFileChanges(
     if (deploy && isManagedWorkflow(deploy) && dokkuDeployWorkflowDrift(deploy, detected)) {
       changes.push({
         path: deployPath, action: "update", status: "planned",
-        details: "Update the managed Dokku workflow to the current default-branch and pinned-host-key deployment shape.",
+        details: "Update the managed Dokku workflow to build and publish a GHCR image, deploy with git:from-image, and verify the deployed digest.",
         content: renderDokkuDeployWorkflow(detected),
         previousContent: deploy,
       });
@@ -530,10 +530,10 @@ function dokkuDeployWorkflowDrift(content: string, detected: DetectedStack, stri
   // Compare parsed job definitions so permission scope and step order matter,
   // while comments, mapping order and YAML quoting do not.
   const managedSettings = (yaml: string) => {
-    const document = parseDocument(yaml);
+    const document = parseDocument(yaml, { uniqueKeys: true });
     if (document.errors.length) return null;
     const { permissions, concurrency, jobs, on } = document.toJS() ?? {};
-    return { permissions, concurrency, jobs, dispatch: on?.workflow_dispatch };
+    return { triggers: on, permissions, concurrency, jobs };
   };
   if (!isDeepStrictEqual(managedSettings(content), managedSettings(renderDokkuDeployWorkflow(detected)))) {
     issues.push("managed GHCR image build, Dokku git:from-image deployment and digest verification");

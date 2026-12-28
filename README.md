@@ -66,7 +66,7 @@ These commands manage only `.github/workflows/deploy.yml`. Inspection also reads
 Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku on every push to the repository default branch, independently of Code Quality results. Pull requests do not deploy.
 The build job signs in to GHCR with its job-scoped `GITHUB_TOKEN` and publishes `ghcr.io/<owner>/<repo>:sha-<full commit SHA>` in lowercase. Manual dispatch can select a ref. The tag uses the checked-out commit. The deploy job has only `contents: read`. On pushes it checks that the commit is still the default-branch head, then runs `git:from-image` over SSH with the published `image@sha256:<digest>`. Dokku pulls the built image. All application builds run in Actions.
 
-Before enabling deployment, provide a Docker-capable runner, a root `Dockerfile` and permission for the build job to write the GHCR package (`packages: write`). Optional repository variables `DOKKU_IMAGE` (full lowercase GHCR name without tag or digest) and `DOKKU_DOCKERFILE` (repository-relative path) override the defaults. The build context is the repository root.
+Before enabling deployment, provide a Docker-capable runner and a `Dockerfile` (root by default, or set `DOKKU_DOCKERFILE`), and allow the build job to write the GHCR package (`packages: write`). Optional repository variables `DOKKU_IMAGE` (full lowercase GHCR name without tag or digest) and `DOKKU_DOCKERFILE` (repository-relative path) override the defaults. The build context is the repository root.
 
 Use Dokku 0.25+ for per-app registry access (`git:from-image` requires 0.24+). On the host, configure `dokku registry:login <app> ghcr.io <username> <token>` with a separate credential granted read access to that package (`read:packages`). Keep the token out of logs and shell history. Inspection checks local files and GitHub settings only.
 
@@ -81,6 +81,8 @@ The generated workflow expects repository configuration:
 - `DOKKU_HOST_KEY`: repository variable or secret with the pinned Dokku SSH host key
 - `DOKKU_SSH_PRIVATE_KEY`: repository secret
 - `DOKKU_USER`: optional repository variable or secret, defaults to `dokku`
+- `DOKKU_IMAGE`: optional repository variable for the untagged lowercase GHCR image name, defaults to `ghcr.io/<owner>/<repo>`
+- `DOKKU_DOCKERFILE`: optional repository variable for the repository-relative Dockerfile path, defaults to `Dockerfile`
 
 Pin `DOKKU_HOST_KEY` independently of deployment, for example from a trusted network:
 
