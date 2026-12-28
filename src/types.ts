@@ -24,6 +24,8 @@ export interface DetectedStack {
   scripts: ScriptName[];
   hasPackageJson: boolean;
   hasDockerfile: boolean;
+  /** Explicit DOKKU_DOCKERFILE override used to select the image deploy strategy. */
+  dokkuDockerfile?: string;
   hasGitHubActionsWorkflows: boolean;
   deploymentWorkflows: string[];
   frameworks: string[];

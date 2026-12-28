@@ -100,6 +100,24 @@ describe("detectRepo", () => {
     });
   });
 
+  test("detects an explicit DOKKU_DOCKERFILE override without a root Dockerfile", async () => {
+    const previous = process.env.DOKKU_DOCKERFILE;
+    process.env.DOKKU_DOCKERFILE = "docker/Dockerfile";
+    try {
+      await withTempRepo(async (repoPath) => {
+        await writeJson(join(repoPath, "package.json"), {});
+
+        const detected = await detectRepo(repoPath);
+
+        expect(detected.hasDockerfile).toBe(false);
+        expect(detected.dokkuDockerfile).toBe("docker/Dockerfile");
+      });
+    } finally {
+      if (previous === undefined) delete process.env.DOKKU_DOCKERFILE;
+      else process.env.DOKKU_DOCKERFILE = previous;
+    }
+  });
+
   test("does not treat plain CI workflows as deployment workflows", async () => {
     await withTempRepo(async (repoPath) => {
       await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });

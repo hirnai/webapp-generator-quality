@@ -134,19 +134,70 @@ test("legacy inspection treats organization HTTP 404 stderr as no inherited sett
   });
 });
 
-test("image workflow is stable and plans explain missing build prerequisites", async () => {
+test("image workflow is selected and plans explain image prerequisites when a Dockerfile is present", async () => {
   await withTempRepo(async repo => {
+    await writeFile(join(repo, "Dockerfile"), "FROM scratch");
     await deploymentReport(repo, "apply");
+    const deploy = await readFile(join(repo, ".github/workflows/deploy.yml"), "utf8");
+    expect(deploy).toContain("git:from-image");
+    expect(deploy).not.toContain("git push --force dokku");
+
     const plan = await deploymentReport(repo, "plan");
     expect(plan.checks.find(check => check.id === "deploy_workflow_dokku")?.status).toBe("pass");
+    const strategy = plan.checks.find(check => check.id === "dokku_deploy_strategy");
+    expect(strategy?.status).toBe("pass");
+    expect(strategy?.details).toContain("Image deploy selected");
+    expect(strategy?.details).toContain("Dockerfile is present at the repository root");
     const check = plan.checks.find(check => check.id === "dokku_image");
-    expect(check?.status).toBe("warning");
-    for (const detail of ["No Dockerfile", "DOKKU_IMAGE", "DOKKU_DOCKERFILE", "registry:login", "read:packages", "packages: write", "0.24+", "0.25+"]) {
+    expect(check?.status).toBe("pass");
+    for (const detail of ["DOKKU_IMAGE", "DOKKU_DOCKERFILE", "registry:login", "read:packages", "packages: write", "0.24+", "0.25+"]) {
       expect(check?.details).toContain(detail);
     }
+  });
+});
+
+test("git-push workflow is selected and no image prerequisites are reported without a Dockerfile", async () => {
+  await withTempRepo(async repo => {
+    await deploymentReport(repo, "apply");
+    const deploy = await readFile(join(repo, ".github/workflows/deploy.yml"), "utf8");
+    expect(deploy).toContain("git push --force dokku HEAD:master");
+    expect(deploy).not.toContain("git:from-image");
+
+    const plan = await deploymentReport(repo, "plan");
+    expect(plan.checks.find(check => check.id === "deploy_workflow_dokku")?.status).toBe("pass");
+    const strategy = plan.checks.find(check => check.id === "dokku_deploy_strategy");
+    expect(strategy?.status).toBe("pass");
+    expect(strategy?.details).toContain("Git-push deploy selected");
+    expect(strategy?.details).toContain("source push");
+    expect(strategy?.details).toContain("Add a Dockerfile or set DOKKU_DOCKERFILE");
+    expect(plan.checks.some(check => check.id === "dokku_image")).toBe(false);
+
     const github = (args: string[]) => args[0] === "repo" ? { nameWithOwner: "acme/app" }
       : args[1]!.endsWith("variables") ? [{ variables: [] }] : [{ secrets: [] }];
     const inspection = await deploymentReport(repo, "inspect", false, github);
-    expect(inspection.checks.find(candidate => candidate.id === "dokku_image")?.status).toBe("warning");
+    expect(inspection.checks.find(candidate => candidate.id === "dokku_deploy_strategy")?.details).toContain("Git-push deploy selected");
+    expect(inspection.checks.some(candidate => candidate.id === "dokku_image")).toBe(false);
   });
+});
+
+test("DOKKU_DOCKERFILE override selects the image workflow without a root Dockerfile", async () => {
+  const previous = process.env.DOKKU_DOCKERFILE;
+  process.env.DOKKU_DOCKERFILE = "docker/Dockerfile";
+  try {
+    await withTempRepo(async repo => {
+      await deploymentReport(repo, "apply");
+      const deploy = await readFile(join(repo, ".github/workflows/deploy.yml"), "utf8");
+      expect(deploy).toContain("git:from-image");
+      expect(deploy).not.toContain("git push --force dokku");
+
+      const plan = await deploymentReport(repo, "plan");
+      const strategy = plan.checks.find(check => check.id === "dokku_deploy_strategy");
+      expect(strategy?.details).toContain("Image deploy selected");
+      expect(strategy?.details).toContain("DOKKU_DOCKERFILE is configured as docker/Dockerfile");
+      expect(plan.checks.find(check => check.id === "dokku_image")?.status).toBe("pass");
+    });
+  } finally {
+    if (previous === undefined) delete process.env.DOKKU_DOCKERFILE;
+    else process.env.DOKKU_DOCKERFILE = previous;
+  }
 });

@@ -24,6 +24,7 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
   const packageManager = await detectPackageManager(repoPath, packageJson);
   const scripts = detectScripts(packageJson);
   const workflows = await detectGitHubActionsWorkflows(repoPath);
+  const dokkuDockerfile = process.env.DOKKU_DOCKERFILE?.trim();
 
   return {
     packageManager: packageManager.name,
@@ -34,6 +35,7 @@ export async function detectRepo(repoPath: string): Promise<DetectedStack> {
     scripts,
     hasPackageJson: packageJson !== null,
     hasDockerfile: await hasDockerfile(repoPath),
+    ...(dokkuDockerfile ? { dokkuDockerfile } : {}),
     hasGitHubActionsWorkflows: workflows.length > 0,
     deploymentWorkflows: workflows.filter(isDeploymentWorkflowName),
     frameworks: detectFrameworks(packageJson),

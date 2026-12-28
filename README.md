@@ -61,16 +61,18 @@ bun run src/cli.ts deployment plan <repo> --json
 bun run src/cli.ts deployment apply <repo> [--dry-run]
 ```
 
-These commands manage only `.github/workflows/deploy.yml`. Inspection also reads GitHub repository and inherited organization variables and SSH secret metadata using `gh`. Set `DOKKU_HOST`, `DOKKU_APP`, `DOKKU_HOST_KEY`, and `DOKKU_USER` in the environment to check the selected target values. `DOKKU_USER` defaults to `dokku`. Secret-backed target values are discoverable, but cannot be compared with explicitly selected values; inspection reports this limitation. Environment-scoped settings are not inspected because the managed workflow does not select an environment. Applying the workflow preserves quality files and repository policy; the Software Architect deployment job installs GitHub deployment variables and the SSH secret separately. After merging a setup PR, run a deployment check to verify the default branch. Ready describes setup, not a successful live deployment.
+These commands manage only `.github/workflows/deploy.yml`. Inspection also reads GitHub repository and inherited organization variables and SSH secret metadata using `gh`. Set `DOKKU_HOST`, `DOKKU_APP`, `DOKKU_HOST_KEY`, and `DOKKU_USER` in the environment to check the selected target values. `DOKKU_USER` defaults to `dokku`. Set `DOKKU_DOCKERFILE` in the environment to opt in to image deploys when the repository has no root `Dockerfile`. Secret-backed target values are discoverable, but cannot be compared with explicitly selected values; inspection reports this limitation. Environment-scoped settings are not inspected because the managed workflow does not select an environment. Applying the workflow preserves quality files and repository policy; the Software Architect deployment job installs GitHub deployment variables and the SSH secret separately. After merging a setup PR, run a deployment check to verify the default branch. Ready describes setup, not a successful live deployment.
 
-Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku on every push to the repository default branch, independently of Code Quality results. Pull requests do not deploy.
-The build job signs in to GHCR with its job-scoped `GITHUB_TOKEN` and publishes `ghcr.io/<owner>/<repo>:sha-<full commit SHA>` in lowercase. Manual dispatch can select a ref. The tag uses the checked-out commit. The deploy job has only `contents: read`. On pushes it checks that the commit is still the default-branch head, then runs `git:from-image` over SSH with the published `image@sha256:<digest>`. Dokku pulls the built image. All application builds run in Actions.
+Deployment setup is opt-in. Passing `--deploy dokku` adds a managed GitHub Actions CD workflow that deploys to Dokku on every push to the repository default branch, independently of Code Quality results. Pull requests do not deploy. The generated workflow selects a strategy per repository:
 
-Before enabling deployment, provide a Docker-capable runner and a `Dockerfile` (root by default, or set `DOKKU_DOCKERFILE`), and allow the build job to write the GHCR package (`packages: write`). Optional repository variables `DOKKU_IMAGE` (full lowercase GHCR name without tag or digest) and `DOKKU_DOCKERFILE` (repository-relative path) override the defaults. The build context is the repository root.
+- **Image deploy (opt-in):** selected when the repository has a root `Dockerfile` or `DOKKU_DOCKERFILE` is configured at generation time. A build job signs in to GHCR with its job-scoped `GITHUB_TOKEN` and publishes `ghcr.io/<owner>/<repo>:sha-<full commit SHA>` in lowercase. Manual dispatch can select a ref, and the tag uses the checked-out commit. The deploy job has only `contents: read`. On pushes it checks that the commit is still the default-branch head, then runs `git:from-image` over SSH with the published `image@sha256:<digest>`. Dokku pulls the built image; all application builds run in Actions.
+- **Git-push deploy:** selected when no Dockerfile is detected and `DOKKU_DOCKERFILE` is not configured. The workflow keeps the existing source push so Dokku can build the app with its detected buildpack. No Dockerfile or GHCR setup is required.
 
-Use Dokku 0.25+ for per-app registry access (`git:from-image` requires 0.24+). On the host, configure `dokku registry:login <app> ghcr.io <username> <token>` with a separate credential granted read access to that package (`read:packages`). Keep the token out of logs and shell history. Inspection checks local files and GitHub settings only.
+To opt in to image deploys, add a root `Dockerfile`, or set `DOKKU_DOCKERFILE` in the environment when running `deployment plan` or `deployment apply` and as a repository variable for workflow runs. On the image path, provide a Docker-capable runner and allow the build job to write the GHCR package (`packages: write`). Optional repository variables `DOKKU_IMAGE` (full lowercase GHCR name without tag or digest) and `DOKKU_DOCKERFILE` (repository-relative path) override the defaults. The build context is the repository root.
 
-**Verification and rollback** — The workflow fails unless `dokku git:report <app> --git-source-image` returns the exact published image name and digest. Record known-good references and retain their images in GHCR. To roll back, run `dokku git:from-image <app> <previous-image>@sha256:<previous-digest>` and verify the report again. The next default-branch push deploys a new image.
+Image deploys use Dokku 0.24+ for `git:from-image`, and per-app registry access is available in Dokku 0.25+. On the host, configure `dokku registry:login <app> ghcr.io <username> <token>` with a separate credential granted read access to that package (`read:packages`). Keep the token out of logs and shell history. Inspection checks local files and GitHub settings only. Repositories that keep the git-push strategy need none of these image-specific prerequisites.
+
+**Verification and rollback (image path)** — The workflow fails unless `dokku git:report <app> --git-source-image` returns the exact published image name and digest. Record known-good references and retain their images in GHCR. To roll back, run `dokku git:from-image <app> <previous-image>@sha256:<previous-digest>` and verify the report again. The next default-branch push deploys a new image. Git-push deployments keep their existing behavior; roll them back by reverting the default-branch commit and pushing.
 Automatic deploys run directly for pushes to the resolved default branch and verify that the candidate commit is still the current branch head at deploy time, so a stale queued run cannot force a rollback. Manual `workflow_dispatch` runs are authorized separately (by the repository-write access GitHub already requires) and can target an explicit `ref`.
 Because Code Quality does not gate deployment, protect the default branch with required checks and PR-only merges if failing changes must not reach Dokku.
 
@@ -81,8 +83,8 @@ The generated workflow expects repository configuration:
 - `DOKKU_HOST_KEY`: repository variable or secret with the pinned Dokku SSH host key
 - `DOKKU_SSH_PRIVATE_KEY`: repository secret
 - `DOKKU_USER`: optional repository variable or secret, defaults to `dokku`
-- `DOKKU_IMAGE`: optional repository variable for the untagged lowercase GHCR image name, defaults to `ghcr.io/<owner>/<repo>`
-- `DOKKU_DOCKERFILE`: optional repository variable for the repository-relative Dockerfile path, defaults to `Dockerfile`
+- `DOKKU_IMAGE`: optional repository variable on the image path for the untagged lowercase GHCR image name, defaults to `ghcr.io/<owner>/<repo>`
+- `DOKKU_DOCKERFILE`: optional repository variable on the image path for the repository-relative Dockerfile path, defaults to `Dockerfile`; setting it at generation time also opts a repository without a root Dockerfile into image deploys
 
 Pin `DOKKU_HOST_KEY` independently of deployment, for example from a trusted network:
 
@@ -150,8 +152,9 @@ This adds `check` before removing the obsolete `file-lines` requirement, retaini
 other existing required checks on otherwise compliant protection. For custom job
 names such as `ci`, configure that actual status manually instead. App-bound legacy checks and ruleset-based
 requirements need manual migration; failed cleanup is reported as blocked. GitHub plan or permission restrictions
-are reported as blocked. An existing managed Dokku deployment is regenerated to the current
-image-based push workflow on the next apply; custom deployment workflows are preserved for manual review.
+are reported as blocked. An existing managed Dokku deployment is kept on the strategy selected for the
+repository (image when a Dockerfile or `DOKKU_DOCKERFILE` is configured, otherwise git push); custom
+deployment workflows are preserved for manual review.
 
 The generated dependency audit runs on pull requests, default-branch pushes, a weekly
 schedule, and manual dispatch. It checks production and development dependencies and

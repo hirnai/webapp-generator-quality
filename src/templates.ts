@@ -107,7 +107,30 @@ ${setupSteps(detected)}
 `);
 }
 
+export type DokkuDeployStrategy = "image" | "git-push";
+
+/** Image deploys are opt-in: a detected Dockerfile or an explicit DOKKU_DOCKERFILE selects them. */
+export function dokkuDeployStrategy(detected: DetectedStack): { strategy: DokkuDeployStrategy; reason: string } {
+  const dockerfile = detected.dokkuDockerfile?.trim();
+  if (dockerfile) {
+    return { strategy: "image", reason: `DOKKU_DOCKERFILE is configured as ${dockerfile}.` };
+  }
+  if (detected.hasDockerfile) {
+    return { strategy: "image", reason: "A Dockerfile is present at the repository root." };
+  }
+  return {
+    strategy: "git-push",
+    reason: "No Dockerfile is present at the repository root and DOKKU_DOCKERFILE is not configured.",
+  };
+}
+
 export function renderDokkuDeployWorkflow(detected: DetectedStack): string {
+  return dokkuDeployStrategy(detected).strategy === "image"
+    ? renderDokkuImageDeployWorkflow(detected)
+    : renderDokkuGitPushDeployWorkflow(detected);
+}
+
+function renderDokkuImageDeployWorkflow(detected: DetectedStack): string {
   const defaultBranch = yamlSingleQuoted(detected.defaultBranch);
   return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
 name: Deploy
@@ -270,6 +293,121 @@ jobs:
             echo "::error::Dokku source image does not match $IMAGE@$DIGEST" >&2
             exit 1
           fi
+`);
+}
+
+function renderDokkuGitPushDeployWorkflow(detected: DetectedStack): string {
+  const defaultBranch = yamlSingleQuoted(detected.defaultBranch);
+  return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
+name: Deploy
+
+on:
+  push:
+    branches:
+      - ${defaultBranch}
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to deploy. Defaults to the current default-branch head. Manual dispatch is authorized by repository write access and may target an explicit ref.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dokku-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Dokku
+    runs-on: \${{ fromJSON(vars.RUNS_ON || '["ubuntu-latest"]') }}
+    env:
+      DOKKU_HOST: \${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}
+      DOKKU_APP: \${{ vars.DOKKU_APP || secrets.DOKKU_APP }}
+      DOKKU_USER: \${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}
+      DOKKU_HOST_KEY: \${{ vars.DOKKU_HOST_KEY || secrets.DOKKU_HOST_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: \${{ github.event.inputs.ref || github.sha }}
+          fetch-depth: 0
+
+      - name: Verify candidate commit is still the current default-branch head
+        if: github.event_name == 'push'
+        run: |
+          branch=${shellSingleQuoted(detected.defaultBranch)}
+          candidate_sha="\${{ github.sha }}"
+          current_sha="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+          if [ "$candidate_sha" != "$current_sha" ]; then
+            echo "::error::Refusing to deploy $candidate_sha: $branch is now at $current_sha. This run is stale (an out-of-order completion or a rerun of an old run) and would roll production back." >&2
+            exit 1
+          fi
+
+      - name: Validate deploy configuration
+        env:
+          DOKKU_SSH_PRIVATE_KEY: \${{ secrets.DOKKU_SSH_PRIVATE_KEY }}
+        run: |
+          test -n "$DOKKU_HOST" || { echo "::error::DOKKU_HOST is required." >&2; exit 1; }
+          test -n "$DOKKU_APP" || { echo "::error::DOKKU_APP is required." >&2; exit 1; }
+          test -n "$DOKKU_HOST_KEY" || { echo "::error::DOKKU_HOST_KEY is required. Configure the pinned Dokku SSH host key in deployment settings." >&2; exit 1; }
+          test -n "$DOKKU_SSH_PRIVATE_KEY" || { echo "::error::DOKKU_SSH_PRIVATE_KEY is required." >&2; exit 1; }
+
+      - name: Configure SSH
+        env:
+          DOKKU_SSH_PRIVATE_KEY: \${{ secrets.DOKKU_SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          umask 077
+          printf '%s\\n' "$DOKKU_SSH_PRIVATE_KEY" > ~/.ssh/dokku
+          chmod 600 ~/.ssh/dokku
+
+      - name: Verify Dokku host key
+        run: |
+          host="$DOKKU_HOST"
+          expected="$DOKKU_HOST_KEY"
+          test -n "$host" || { echo "::error::DOKKU_HOST is required to verify the Dokku host key." >&2; exit 1; }
+          test -n "$expected" || { echo "::error::DOKKU_HOST_KEY is required. Configure the pinned Dokku SSH host key in deployment settings." >&2; exit 1; }
+          key_material() {
+            awk '
+              NF >= 2 && $1 !~ /^#/ {
+                if ($1 ~ /^(ssh-|ecdsa-|sk-)/) {
+                  print $1 " " $2
+                } else if (NF >= 3) {
+                  print $2 " " $3
+                }
+              }
+            ' | sort -u
+          }
+          expected_keys="$(printf '%s\\n' "$expected" | key_material)"
+          test -n "$expected_keys" || { echo "::error::DOKKU_HOST_KEY does not contain a valid SSH host key. Use the output of ssh-keyscan for the Dokku host." >&2; exit 1; }
+          scanned="$(ssh-keyscan -T 10 -H "$host" 2>/dev/null || true)"
+          scanned_keys="$(printf '%s\\n' "$scanned" | key_material)"
+          test -n "$scanned_keys" || { echo "::error::Could not retrieve an SSH host key for $host. Refusing to deploy." >&2; exit 1; }
+          matched=0
+          while IFS= read -r key; do
+            test -n "$key" || continue
+            if grep -Fqx -- "$key" <<< "$scanned_keys"; then
+              matched=1
+              break
+            fi
+          done <<< "$expected_keys"
+          test "$matched" -eq 1 || { echo "::error::The SSH host key for $host does not match the pinned DOKKU_HOST_KEY. Refusing to deploy." >&2; exit 1; }
+          mkdir -p ~/.ssh
+          umask 077
+          : > ~/.ssh/known_hosts
+          while IFS= read -r key; do
+            test -n "$key" || continue
+            printf '%s %s\\n' "$host" "$key" >> ~/.ssh/known_hosts
+          done <<< "$expected_keys"
+
+      - name: Deploy to Dokku
+        run: |
+          git remote add dokku "$DOKKU_USER@$DOKKU_HOST:$DOKKU_APP"
+          # GitHub main is the source of truth; Dokku app git history is deployment state.
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts" git push --force dokku HEAD:master
 `);
 }
 

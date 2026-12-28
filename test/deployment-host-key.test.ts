@@ -16,7 +16,7 @@ const detected: DetectedStack = {
   defaultBranch: "main",
   scripts: ["test"],
   hasPackageJson: true,
-  hasDockerfile: false,
+  hasDockerfile: true,
   hasGitHubActionsWorkflows: true,
   deploymentWorkflows: ["deploy.yml"],
   frameworks: [],

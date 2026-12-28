@@ -124,5 +124,7 @@ test("generated workflow fixtures pass strict GitHub Actions validation", () => 
     renderClaudeWorkflow(),
     renderDependencyReviewWorkflow(detected),
     renderDokkuDeployWorkflow(detected),
+    renderDokkuDeployWorkflow({ ...detected, hasDockerfile: true }),
+    renderDokkuDeployWorkflow({ ...detected, dokkuDockerfile: "docker/Dockerfile" }),
   ]);
 }, 30_000);
