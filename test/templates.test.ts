@@ -273,8 +273,8 @@ describe("templates", () => {
     expect(runSelector("pull_request_review").exitCode).toBe(1);
   });
 
-  test("renders Dokku CD workflow on default-branch pushes without waiting for CI", () => {
-    const workflow = renderDokkuDeployWorkflow({ ...baseDetected, defaultBranch: "master" });
+  test("renders the git-push Dokku CD workflow when no Dockerfile or override is available", () => {
+    const workflow = renderDokkuDeployWorkflow({ ...baseDetected, hasDockerfile: false, defaultBranch: "master" });
 
     expect(workflow).toContain("name: Deploy");
     expect(workflow).toContain("name: Deploy to Dokku");
@@ -299,6 +299,32 @@ describe("templates", () => {
     expect(workflow).toContain("does not match the pinned DOKKU_HOST_KEY");
     expect(workflow).toContain("StrictHostKeyChecking=yes");
     expect(workflow).toContain("git push --force dokku HEAD:master");
+    expect(workflow).not.toContain("git:from-image");
+    expect(workflow).not.toContain("packages: write");
+  });
+
+  test("renders the image Dokku CD workflow when a Dockerfile is present", () => {
+    const workflow = renderDokkuDeployWorkflow({ ...baseDetected, hasDockerfile: true, defaultBranch: "master" });
+
+    expect(workflow).toContain("packages: write");
+    expect(workflow).toContain("docker/build-push-action");
+    expect(workflow).toContain("git:from-image");
+    expect(workflow).toContain("git:report");
+    expect(workflow).not.toMatch(/git remote add|git push|ps:rebuild/);
+  });
+
+  test("renders the image Dokku CD workflow when DOKKU_DOCKERFILE is configured", () => {
+    const workflow = renderDokkuDeployWorkflow({
+      ...baseDetected,
+      hasDockerfile: false,
+      dokkuDockerfile: "docker/Dockerfile",
+      defaultBranch: "master",
+    });
+
+    expect(workflow).toContain("packages: write");
+    expect(workflow).toContain("file: ${{ vars.DOKKU_DOCKERFILE || 'Dockerfile' }}");
+    expect(workflow).toContain("git:from-image");
+    expect(workflow).not.toContain("git push --force dokku");
   });
 
   test("deploys automatically from pushes to the default branch", () => {

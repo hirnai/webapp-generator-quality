@@ -150,12 +150,13 @@ describe("applyRepo", () => {
     });
   });
 
-  test("apply creates opt-in Dokku CD workflow and manual deploy actions", async () => {
+  test("apply creates opt-in image Dokku CD workflow and manual deploy actions when a Dockerfile is present", async () => {
     await withTempRepo(async (repoPath) => {
       await writeJson(join(repoPath, "package.json"), {
         packageManager: "npm@11.0.0",
         scripts: { test: "vitest run" },
       });
+      await writeFile(join(repoPath, "Dockerfile"), "FROM scratch", "utf8");
 
       const report = await applyRepo(repoPath, "standard", false, "dokku");
       const deploy = await readFile(join(repoPath, ".github", "workflows", "deploy.yml"), "utf8");
@@ -190,12 +191,13 @@ describe("applyRepo", () => {
       expect(deploy).toContain("DOKKU_APP");
       expect(deploy).toContain("DOKKU_HOST_KEY");
       expect(deploy).toContain("DOKKU_SSH_PRIVATE_KEY");
-      expect(deploy).toContain("git push --force dokku HEAD:master");
+      expect(deploy).toContain("git:from-image");
     });
   });
 
   test("updates managed Dokku CD workflow when full history checkout drifts", async () => {
     await withTempRepo(async (repoPath) => {
+      await writeFile(join(repoPath, "Dockerfile"), "FROM scratch", "utf8");
       await mkdir(join(repoPath, ".github", "workflows"), { recursive: true });
       await writeFile(join(repoPath, ".github", "workflows", "deploy.yml"), [
         "# Managed by webapp-generator quality. Safe to regenerate.",
@@ -242,8 +244,11 @@ describe("applyRepo", () => {
         expect.objectContaining({
           id: "deploy_workflow_dokku",
           status: "warning",
+          details: expect.stringContaining("git:from-image"),
         }),
       );
+      expect(report.checks.find(check => check.id === "deploy_workflow_dokku")?.details)
+        .toContain("digest verification");
       expect(report.appliedFileChanges).toContainEqual(
         expect.objectContaining({
           path: ".github/workflows/deploy.yml",
@@ -254,6 +259,41 @@ describe("applyRepo", () => {
       expect(deploy).toContain("fetch-depth: 0");
       expect(deploy).toContain("fromJSON(vars.RUNS_ON ||");
     });
+  });
+
+  test("reverts a managed image workflow to git push when the image strategy is no longer selected", async () => {
+    const previous = process.env.DOKKU_DOCKERFILE;
+    process.env.DOKKU_DOCKERFILE = "docker/Dockerfile";
+    try {
+      await withTempRepo(async (repoPath) => {
+        await writeJson(join(repoPath, "package.json"), {
+          packageManager: "bun@1.3.6",
+          scripts: { test: "bun test" },
+        });
+        await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+        await applyRepo(repoPath, "standard", false, "dokku");
+        delete process.env.DOKKU_DOCKERFILE;
+        const report = await applyRepo(repoPath, "standard", false, "dokku");
+        const deploy = await readFile(join(repoPath, ".github", "workflows", "deploy.yml"), "utf8");
+
+        expect(report.checks).toContainEqual(expect.objectContaining({
+          id: "deploy_workflow_dokku",
+          status: "warning",
+          details: expect.stringContaining("source-push deployment"),
+        }));
+        expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+          path: ".github/workflows/deploy.yml",
+          action: "update",
+          status: "applied",
+        }));
+        expect(deploy).toContain("git push --force dokku HEAD:master");
+        expect(deploy).not.toContain("git:from-image");
+      });
+    } finally {
+      if (previous === undefined) delete process.env.DOKKU_DOCKERFILE;
+      else process.env.DOKKU_DOCKERFILE = previous;
+    }
   });
 
   test("updates a managed Dokku workflow that trusts an unauthenticated ssh-keyscan result", async () => {
@@ -343,6 +383,33 @@ describe("applyRepo", () => {
         status: "applied",
       }));
       expect(deploy).toContain("fromJSON(vars.RUNS_ON ||");
+    });
+  });
+
+  test("removes an extra trigger from a managed Dokku workflow", async () => {
+    await withTempRepo(async (repoPath) => {
+      await writeJson(join(repoPath, "package.json"), {
+        packageManager: "bun@1.3.6",
+        scripts: { test: "bun test" },
+      });
+      await writeFile(join(repoPath, "bun.lock"), "", "utf8");
+
+      await applyRepo(repoPath, "standard", false, "dokku");
+      const deployPath = join(repoPath, ".github", "workflows", "deploy.yml");
+      const previous = await readFile(deployPath, "utf8");
+      await writeFile(deployPath, previous.replace("on:\n  push:", "on:\n  pull_request:\n  push:"), "utf8");
+
+      const report = await applyRepo(repoPath, "standard", false, "dokku");
+      const deploy = await readFile(deployPath, "utf8");
+
+      expect(report.appliedFileChanges).toContainEqual(expect.objectContaining({
+        path: ".github/workflows/deploy.yml",
+        action: "update",
+        status: "applied",
+      }));
+      expect(deploy).not.toContain("pull_request:");
+      expect(deploy).toContain("  push:");
+      expect(deploy).toContain("workflow_dispatch:");
     });
   });
 

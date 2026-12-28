@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { applyRepo } from "./apply";
 import { planRepo } from "./plan";
+import { dokkuDeployStrategy } from "./templates";
 import type { QualityReport } from "./types";
 import { GitHubClient, GitHubClientError, isRecord } from "./github-client";
 
@@ -40,6 +41,7 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
     };
     const variables = await fetchSettings("variables");
     const secrets = await fetchSettings("secrets");
+    const strategy = dokkuDeployStrategy(report.detected).strategy;
     const names = ["DOKKU_HOST", "DOKKU_APP", "DOKKU_HOST_KEY", "DOKKU_USER"];
     const inheritedNames = names.filter(name => name !== "DOKKU_USER" || (process.env.DOKKU_USER && process.env.DOKKU_USER !== "dokku"));
     if (inheritedNames.some(name => !variables.some(setting => setting.name === name))) variables.push(...await fetchSettings("variables", true));
@@ -55,7 +57,7 @@ export async function deploymentReport(repoPath: string, action: "inspect" | "pl
       checks.push({ id: name.toLowerCase(), title: name, status: present ? "pass" : "warning", details: opaque
         ? `${name} exists as a GitHub secret, but its value cannot be compared with the selected target. Store it as a variable to verify the pinned host key.`
         : present ? (trust ? `${name} pinned SSH host key is configured.` : `${name} is configured.`)
-          : (trust ? `${name} is missing or differs from the selected pinned SSH host key; deployment fails before git push.` : `${name} is missing or differs from the selected deployment target.`) });
+          : (trust ? `${name} is missing or differs from the selected pinned SSH host key; deployment fails before ${strategy === "image" ? "git:from-image" : "git push"}.` : `${name} is missing or differs from the selected deployment target.`) });
     }
     const hasKey = secrets.some(secret => secret.name === "DOKKU_SSH_PRIVATE_KEY");
     checks.push({ id: "dokku_ssh_key", title: "Dokku SSH key", status: hasKey ? "pass" : "missing", details: hasKey ? "SSH secret is configured." : "SSH secret is missing." });

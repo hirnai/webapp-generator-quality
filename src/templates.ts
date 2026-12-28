@@ -111,7 +111,196 @@ ${setupSteps(detected)}
 `);
 }
 
+export type DokkuDeployStrategy = "image" | "git-push";
+
+/** Image deploys are opt-in: a detected Dockerfile or an explicit DOKKU_DOCKERFILE selects them. */
+export function dokkuDeployStrategy(detected: DetectedStack): { strategy: DokkuDeployStrategy; reason: string } {
+  const dockerfile = detected.dokkuDockerfile?.trim();
+  if (dockerfile) {
+    return { strategy: "image", reason: `DOKKU_DOCKERFILE is configured as ${dockerfile}.` };
+  }
+  if (detected.hasDockerfile) {
+    return { strategy: "image", reason: "A Dockerfile is present at the repository root." };
+  }
+  return {
+    strategy: "git-push",
+    reason: "No Dockerfile is present at the repository root and DOKKU_DOCKERFILE is not configured.",
+  };
+}
+
 export function renderDokkuDeployWorkflow(detected: DetectedStack): string {
+  return dokkuDeployStrategy(detected).strategy === "image"
+    ? renderDokkuImageDeployWorkflow(detected)
+    : renderDokkuGitPushDeployWorkflow(detected);
+}
+
+function renderDokkuImageDeployWorkflow(detected: DetectedStack): string {
+  const defaultBranch = yamlSingleQuoted(detected.defaultBranch);
+  return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
+name: Deploy
+
+on:
+  push:
+    branches:
+      - ${defaultBranch}
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to deploy. Defaults to the current default-branch head. Manual dispatch is authorized by repository write access and may target an explicit ref.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dokku-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: \${{ fromJSON(vars.RUNS_ON || '["ubuntu-latest"]') }}
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: \${{ steps.meta.outputs.image }}
+      digest: \${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: \${{ github.event.inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Identify image and commit
+        id: meta
+        env:
+          IMAGE: \${{ vars.DOKKU_IMAGE }}
+        run: |
+          image="\${IMAGE:-ghcr.io/\${GITHUB_REPOSITORY,,}}"
+          [[ "$image" =~ ^ghcr[.]io/[a-z0-9._/-]+$ ]] || { echo "::error::Expected an untagged GHCR image name"; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tag=$image:sha-$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: \${{ github.actor }}
+          password: \${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish image
+        id: publish
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: \${{ vars.DOKKU_DOCKERFILE || 'Dockerfile' }}
+          tags: \${{ steps.meta.outputs.tag }}
+          push: true
+
+  deploy:
+    needs: build
+    permissions:
+      contents: read
+    name: Deploy to Dokku
+    runs-on: \${{ fromJSON(vars.RUNS_ON || '["ubuntu-latest"]') }}
+    env:
+      IMAGE: \${{ needs.build.outputs.image }}
+      DIGEST: \${{ needs.build.outputs.digest }}
+      DOKKU_HOST: \${{ vars.DOKKU_HOST || secrets.DOKKU_HOST }}
+      DOKKU_APP: \${{ vars.DOKKU_APP || secrets.DOKKU_APP }}
+      DOKKU_USER: \${{ vars.DOKKU_USER || secrets.DOKKU_USER || 'dokku' }}
+      DOKKU_HOST_KEY: \${{ vars.DOKKU_HOST_KEY || secrets.DOKKU_HOST_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: \${{ github.event.inputs.ref || github.sha }}
+          fetch-depth: 0
+
+      - name: Verify candidate commit is still the current default-branch head
+        if: github.event_name == 'push'
+        run: |
+          branch=${shellSingleQuoted(detected.defaultBranch)}
+          candidate_sha="\${{ github.sha }}"
+          current_sha="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+          if [ "$candidate_sha" != "$current_sha" ]; then
+            echo "::error::Refusing to deploy $candidate_sha: $branch is now at $current_sha. This run is stale (an out-of-order completion or a rerun of an old run) and would roll production back." >&2
+            exit 1
+          fi
+
+      - name: Validate deploy configuration
+        env:
+          DOKKU_SSH_PRIVATE_KEY: \${{ secrets.DOKKU_SSH_PRIVATE_KEY }}
+        run: |
+          test -n "$DOKKU_HOST" || { echo "::error::DOKKU_HOST is required." >&2; exit 1; }
+          test -n "$DOKKU_APP" || { echo "::error::DOKKU_APP is required." >&2; exit 1; }
+          test -n "$DOKKU_HOST_KEY" || { echo "::error::DOKKU_HOST_KEY is required. Configure the pinned Dokku SSH host key in deployment settings." >&2; exit 1; }
+          test -n "$DOKKU_SSH_PRIVATE_KEY" || { echo "::error::DOKKU_SSH_PRIVATE_KEY is required." >&2; exit 1; }
+
+      - name: Configure SSH
+        env:
+          DOKKU_SSH_PRIVATE_KEY: \${{ secrets.DOKKU_SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          umask 077
+          printf '%s\\n' "$DOKKU_SSH_PRIVATE_KEY" > ~/.ssh/dokku
+          chmod 600 ~/.ssh/dokku
+
+      - name: Verify Dokku host key
+        run: |
+          host="$DOKKU_HOST"
+          expected="$DOKKU_HOST_KEY"
+          test -n "$host" || { echo "::error::DOKKU_HOST is required to verify the Dokku host key." >&2; exit 1; }
+          test -n "$expected" || { echo "::error::DOKKU_HOST_KEY is required. Configure the pinned Dokku SSH host key in deployment settings." >&2; exit 1; }
+          key_material() {
+            awk '
+              NF >= 2 && $1 !~ /^#/ {
+                if ($1 ~ /^(ssh-|ecdsa-|sk-)/) {
+                  print $1 " " $2
+                } else if (NF >= 3) {
+                  print $2 " " $3
+                }
+              }
+            ' | sort -u
+          }
+          expected_keys="$(printf '%s\\n' "$expected" | key_material)"
+          test -n "$expected_keys" || { echo "::error::DOKKU_HOST_KEY does not contain a valid SSH host key. Use the output of ssh-keyscan for the Dokku host." >&2; exit 1; }
+          scanned="$(ssh-keyscan -T 10 -H "$host" 2>/dev/null || true)"
+          scanned_keys="$(printf '%s\\n' "$scanned" | key_material)"
+          test -n "$scanned_keys" || { echo "::error::Could not retrieve an SSH host key for $host. Refusing to deploy." >&2; exit 1; }
+          matched=0
+          while IFS= read -r key; do
+            test -n "$key" || continue
+            if grep -Fqx -- "$key" <<< "$scanned_keys"; then
+              matched=1
+              break
+            fi
+          done <<< "$expected_keys"
+          test "$matched" -eq 1 || { echo "::error::The SSH host key for $host does not match the pinned DOKKU_HOST_KEY. Refusing to deploy." >&2; exit 1; }
+          mkdir -p ~/.ssh
+          umask 077
+          : > ~/.ssh/known_hosts
+          while IFS= read -r key; do
+            test -n "$key" || continue
+            printf '%s %s\\n' "$host" "$key" >> ~/.ssh/known_hosts
+          done <<< "$expected_keys"
+
+      - name: Deploy to Dokku
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Invalid published digest"; exit 1; }
+          ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts "$DOKKU_USER@$DOKKU_HOST" git:from-image "$DOKKU_APP" "$IMAGE@$DIGEST"
+
+      - name: Verify deployed image digest
+        run: |
+          actual="$(ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts "$DOKKU_USER@$DOKKU_HOST" git:report "$DOKKU_APP" --git-source-image)"
+          if [ "$actual" != "$IMAGE@$DIGEST" ]; then
+            echo "::error::Dokku source image does not match $IMAGE@$DIGEST" >&2
+            exit 1
+          fi
+`);
+}
+
+function renderDokkuGitPushDeployWorkflow(detected: DetectedStack): string {
   const defaultBranch = yamlSingleQuoted(detected.defaultBranch);
   return trimYaml(`# Managed by webapp-generator quality. Safe to regenerate.
 name: Deploy
