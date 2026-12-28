@@ -31,6 +31,8 @@ jobs:
   select_runner:
     name: select-ci-runner
     uses: ./.github/workflows/runner-selection.yml
+    secrets:
+      RUNNER_READ_TOKEN: \${{ secrets.RUNNER_READ_TOKEN }}
 
   check:
     needs: select_runner
@@ -92,6 +94,8 @@ jobs:
   select_runner:
     name: select-dependency-review-runner
     uses: ./.github/workflows/runner-selection.yml
+    secrets:
+      RUNNER_READ_TOKEN: \${{ secrets.RUNNER_READ_TOKEN }}
 
   dependency-audit:
     # Keep this check name stable for repositories that already require it.
@@ -246,6 +250,8 @@ jobs:
     name: select-review-runner
     if: contains(github.event.comment.body, '@claude') && (github.event_name != 'issue_comment' || github.event.issue.pull_request != null) && (github.event.comment.author_association == 'OWNER' || github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'COLLABORATOR')
     uses: ./.github/workflows/runner-selection.yml
+    secrets:
+      RUNNER_READ_TOKEN: \${{ secrets.RUNNER_READ_TOKEN }}
 
   claude:
     name: code-review
@@ -270,6 +276,9 @@ name: Reusable runner selection
 
 on:
   workflow_call:
+    secrets:
+      RUNNER_READ_TOKEN:
+        required: false
     outputs:
       runs_on:
         description: Runner labels selected by the repository's RUNS_ON variable.
@@ -285,6 +294,7 @@ jobs:
       - name: Reject untrusted pull request code
         id: select
         env:
+          GH_TOKEN: \${{ secrets.RUNNER_READ_TOKEN || github.token }}
           RUNS_ON: \${{ vars.RUNS_ON || '["ubuntu-latest"]' }}
           EVENT_NAME: \${{ github.event_name }}
           GITHUB_TOKEN: \${{ github.token }}
@@ -340,6 +350,21 @@ jobs:
             exit 1
           fi
           runs_on="$(jq -c . <<< "$RUNS_ON")"
+          # Standard GitHub-hosted images are absent from the self-hosted inventory.
+          if ! jq -e 'length == 1 and (.[0] | ascii_downcase | test("^(ubuntu-(latest|22[.]04|24[.]04|26[.]04)(-arm)?|ubuntu-slim|windows-(latest|2022|2025)|macos-(latest|14|15|26)(-intel)?)$"))' <<< "$runs_on" >/dev/null; then
+            if ! inventory=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100"); then
+              echo "::error::Cannot verify RUNS_ON $runs_on. Check RUNNER_READ_TOKEN (repository Administration read permission)." >&2
+              exit 1
+            fi
+            if ! jq -se --argjson labels "$runs_on" '
+              ($labels | map(ascii_downcase)) as $required |
+              any(.[].runners[]; .status == "online" and
+                ($required - [.labels[].name | ascii_downcase] == []))
+            ' <<< "$inventory" >/dev/null; then
+              echo "::error::No online runner matches all RUNS_ON labels $runs_on." >&2
+              exit 1
+            fi
+          fi
           echo "runs_on=$runs_on" >> "$GITHUB_OUTPUT"
 `);
 }

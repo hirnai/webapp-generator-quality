@@ -17,6 +17,8 @@ jobs:
   select_runner:
     name: select-dependency-review-runner
     uses: ./.github/workflows/runner-selection.yml
+    secrets:
+      RUNNER_READ_TOKEN: ${{ secrets.RUNNER_READ_TOKEN }}
 
   dependency-audit:
     # Keep this check name stable for repositories that already require it.
