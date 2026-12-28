@@ -150,8 +150,8 @@ This adds `check` before removing the obsolete `file-lines` requirement, retaini
 other existing required checks on otherwise compliant protection. For custom job
 names such as `ci`, configure that actual status manually instead. App-bound legacy checks and ruleset-based
 requirements need manual migration; failed cleanup is reported as blocked. GitHub plan or permission restrictions
-are reported as blocked. An existing managed Dokku deployment automatically follows the workflow rename
-from `CI` to `Code Quality`. Custom deployment triggers need manual review.
+are reported as blocked. An existing managed Dokku deployment is regenerated to the current
+image-based push workflow on the next apply; custom deployment workflows are preserved for manual review.
 
 The generated dependency audit runs on pull requests, default-branch pushes, a weekly
 schedule, and manual dispatch. It checks production and development dependencies and
