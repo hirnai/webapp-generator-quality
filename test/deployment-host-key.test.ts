@@ -143,7 +143,7 @@ test("only the build job can publish the checked-out image to GHCR", () => {
   expect(jobs.deploy.needs).toBe("build");
   expect(jobs.build.outputs.digest).toBe("${{ steps.publish.outputs.digest }}");
   expect(jobs.build["runs-on"]).toBe(jobs.deploy["runs-on"]);
-  for (const fragment of ["ghcr.io/${GITHUB_REPOSITORY,,}", "vars.DOKKU_IMAGE", "vars.DOKKU_DOCKERFILE",
+  for (const fragment of ["ghcr.io/${GITHUB_REPOSITORY,,}", "vars.DOKKU_IMAGE", "vars.DOKKU_DOCKERFILE || 'Dockerfile'",
     "secrets.GITHUB_TOKEN", "sha-$(git rev-parse HEAD)", "docker/build-push-action", "push: true",
     'git:from-image "$DOKKU_APP" "$IMAGE@$DIGEST"', "git:report", "--git-source-image"]) {
     expect(yaml).toContain(fragment);

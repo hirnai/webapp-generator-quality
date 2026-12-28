@@ -242,9 +242,11 @@ describe("applyRepo", () => {
         expect.objectContaining({
           id: "deploy_workflow_dokku",
           status: "warning",
-          details: expect.stringContaining("digest verification"),
+          details: expect.stringContaining("git:from-image"),
         }),
       );
+      expect(report.checks.find(check => check.id === "deploy_workflow_dokku")?.details)
+        .toContain("digest verification");
       expect(report.appliedFileChanges).toContainEqual(
         expect.objectContaining({
           path: ".github/workflows/deploy.yml",

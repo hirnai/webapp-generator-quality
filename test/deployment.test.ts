@@ -89,7 +89,7 @@ test("secret-backed targets are discovered and explicit comparisons explain the 
   delete process.env.DOKKU_APP;
   try {
     await withTempRepo(async repo => {
-    await writeFile(join(repo, "Dockerfile"), "FROM scratch");
+      await writeFile(join(repo, "Dockerfile"), "FROM scratch");
       await deploymentReport(repo, "apply");
       const github = (args: string[]) => args[0] === "repo" ? { nameWithOwner: "acme/app" }
         : args[1]!.endsWith("variables") ? [{ variables: [] }]
